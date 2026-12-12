@@ -20,11 +20,13 @@ class ReservationScreen extends StatefulWidget {
   const ReservationScreen({
     super.key,
     this.onQuoteReady,
+    this.showEmptyLegs = false,
     this.userInitial = 'C',
   });
 
   final VoidCallback? onQuoteReady;
   final String userInitial;
+  final bool showEmptyLegs;
 
   @override
   State<ReservationScreen> createState() => _ReservationScreenState();
@@ -92,6 +94,7 @@ class _ReservationScreenState extends State<ReservationScreen> {
         onSignOut: auth.signOut,
         child: ReservationScreenContent(
           reservation: reservation,
+          showEmptyLegs: widget.showEmptyLegs,
           scrollController: _formScrollController,
           routeKeyForIndex: _routeFormKey,
           primaryRoute: primaryRoute,

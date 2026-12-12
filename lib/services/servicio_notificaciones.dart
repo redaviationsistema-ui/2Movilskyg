@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
@@ -22,6 +23,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 class PushNotificationsService {
   PushNotificationsService._();
 
+  static const _platform = MethodChannel('redsky/platform');
   static FirebaseMessaging get _messaging => FirebaseMessaging.instance;
   static final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
@@ -41,10 +43,14 @@ class PushNotificationsService {
   static const String _deviceUuidKey = 'red_sky_device_uuid';
   static final StreamController<Map<String, dynamic>> _openedMessages =
       StreamController<Map<String, dynamic>>.broadcast();
+  static final StreamController<Map<String, dynamic>> _receivedMessages =
+      StreamController<Map<String, dynamic>>.broadcast();
   static final List<Map<String, dynamic>> _pendingOpenedMessages = [];
 
   static Stream<Map<String, dynamic>> get openedMessages =>
       _openedMessages.stream;
+  static Stream<Map<String, dynamic>> get receivedMessages =>
+      _receivedMessages.stream;
   static bool get isAvailable => _firebaseReady;
   static Object? get initializationError => _initializationError;
   static StackTrace? get initializationStackTrace => _initializationStackTrace;
@@ -59,10 +65,16 @@ class PushNotificationsService {
     if (_initialized) return;
     _initialized = true;
 
-    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-
     try {
+      if (Platform.isIOS &&
+          AppEnvironment.current.name == AppEnvironmentName.development &&
+          await _platform.invokeMethod<bool>('isSimulator') == true) {
+        _diagnostic('Push desactivado en el simulador iOS de DEVELOPMENT.');
+        return;
+      }
+
       await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
       _firebaseReady = true;
     } catch (error, stackTrace) {
       _firebaseReady = false;
@@ -80,11 +92,16 @@ class PushNotificationsService {
 
     try {
       await _initializeLocalNotifications();
-      await _requestPermissions();
       await _configureForegroundPresentation();
       _bindMessageStreams();
       final initialMessage = await _messaging.getInitialMessage();
       if (initialMessage != null) _emitOpenedMessage(initialMessage);
+      final localLaunch =
+          await _localNotifications.getNotificationAppLaunchDetails();
+      final payload = localLaunch?.notificationResponse?.payload;
+      if (localLaunch?.didNotificationLaunchApp == true && payload != null) {
+        _emitLocalOpened(payload);
+      }
     } catch (error, stackTrace) {
       _initializationError = error;
       _initializationStackTrace = stackTrace;
@@ -107,7 +124,13 @@ class PushNotificationsService {
       iOS: iosSettings,
     );
 
-    await _localNotifications.initialize(initSettings);
+    await _localNotifications.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload;
+        if (payload != null) _emitLocalOpened(payload);
+      },
+    );
 
     final androidPlugin =
         _localNotifications
@@ -117,7 +140,7 @@ class PushNotificationsService {
     await androidPlugin?.createNotificationChannel(_androidChannel);
   }
 
-  static Future<void> _requestPermissions() async {
+  static Future<bool> requestPermissionContextually() async {
     try {
       final settings = await _messaging.requestPermission(
         alert: true,
@@ -129,8 +152,14 @@ class PushNotificationsService {
         sound: true,
       );
       _diagnostic('Permiso push: ${settings.authorizationStatus}');
+      final allowed =
+          settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional;
+      if (allowed) await syncAuthenticatedDevice();
+      return allowed;
     } catch (error, stackTrace) {
       _diagnostic('No se pudo solicitar permiso push.', error, stackTrace);
+      return false;
     }
   }
 
@@ -138,9 +167,9 @@ class PushNotificationsService {
     if (!Platform.isIOS && !Platform.isMacOS) return;
     try {
       await _messaging.setForegroundNotificationPresentationOptions(
-        alert: true,
-        badge: true,
-        sound: true,
+        alert: false,
+        badge: false,
+        sound: false,
       );
     } catch (error, stackTrace) {
       _diagnostic(
@@ -153,6 +182,7 @@ class PushNotificationsService {
 
   static void _bindMessageStreams() {
     FirebaseMessaging.onMessage.listen((message) async {
+      _receivedMessages.add(Map<String, dynamic>.unmodifiable(message.data));
       await _showForegroundNotification(message);
     });
 
@@ -170,13 +200,37 @@ class PushNotificationsService {
 
   static void _emitOpenedMessage(RemoteMessage message) {
     final data = Map<String, dynamic>.unmodifiable(message.data);
+    _receivedMessages.add(data);
     _pendingOpenedMessages.add(data);
     _openedMessages.add(data);
+  }
+
+  static void _emitLocalOpened(String payload) {
+    try {
+      final value = jsonDecode(payload);
+      if (value is Map) {
+        final data = Map<String, dynamic>.unmodifiable(
+          value.map((key, item) => MapEntry(key.toString(), item)),
+        );
+        _pendingOpenedMessages.add(data);
+        _openedMessages.add(data);
+      }
+    } catch (_) {
+      _diagnostic('Se descartó un payload local inválido.');
+    }
   }
 
   static Future<void> syncAuthenticatedDevice() async {
     if (!_firebaseReady || !ApiClient.instance.hasToken) return;
     try {
+      final permission = await _messaging.getNotificationSettings();
+      if (permission.authorizationStatus != AuthorizationStatus.authorized &&
+          permission.authorizationStatus != AuthorizationStatus.provisional) {
+        _diagnostic(
+          'Dispositivo sin permiso push autorizado; no se registra token.',
+        );
+        return;
+      }
       final uuid = await _deviceUuid();
       final token = await _messaging.getToken();
       if (token == null || token.trim().isEmpty) {

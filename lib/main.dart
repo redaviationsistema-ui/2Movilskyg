@@ -13,11 +13,15 @@ import 'core/replay_guard.dart';
 import 'providers/proveedor_autenticacion.dart';
 import 'providers/proveedor_reservaciones.dart';
 import 'providers/proveedor_flujo_trabajo.dart';
+import 'providers/proveedor_reservas_empty_legs.dart';
+import 'providers/proveedor_pagos_empty_legs.dart';
+import 'providers/proveedor_notificaciones_empty_legs.dart';
 import 'screens/auth/pantalla_puerta_autenticacion.dart';
 import 'screens/auth/pantalla_recuperar_contrasena.dart';
 import 'screens/cliente/views/pantalla_historial_cliente.dart';
 import 'screens/cliente/views/pantalla_pago_cliente.dart';
 import 'services/servicio_notificaciones.dart';
+import 'screens/cliente/empty_legs/pantalla_empty_legs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,6 +56,27 @@ class MyApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(
+          lazy: false,
+          create:
+              (context) =>
+                  EmptyLegBookingProvider()
+                    ..attachAuth(context.read<AuthProvider>()),
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create:
+              (context) =>
+                  EmptyLegNotificationProvider()
+                    ..attachAuth(context.read<AuthProvider>()),
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create:
+              (context) =>
+                  EmptyLegPaymentProvider()
+                    ..attachAuth(context.read<AuthProvider>()),
+        ),
         ChangeNotifierProvider(create: (_) => ReservationProvider()),
         ChangeNotifierProvider(create: (_) => WorkflowProvider()),
       ],
@@ -67,22 +92,84 @@ class _RedSkyAppShell extends StatefulWidget {
   State<_RedSkyAppShell> createState() => _RedSkyAppShellState();
 }
 
-class _RedSkyAppShellState extends State<_RedSkyAppShell> {
+class _RedSkyAppShellState extends State<_RedSkyAppShell>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final AppLinks _appLinks = AppLinks();
   StreamSubscription<Uri>? _paymentLinkSubscription;
+  StreamSubscription<Map<String, dynamic>>? _pushOpenSubscription;
+  AuthProvider? _observedAuth;
+  Map<String, dynamic>? _pendingPushOpen;
   final ReplayGuard _paymentLinkReplayGuard = ReplayGuard();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _pushOpenSubscription = PushNotificationsService.openedMessages.listen(
+      (data) => unawaited(_handlePushOpen(data)),
+    );
+    for (final data in PushNotificationsService.takePendingOpenedMessages()) {
+      unawaited(_handlePushOpen(data));
+    }
     _bindPaymentReturnLinks();
   }
 
   @override
   void dispose() {
     _paymentLinkSubscription?.cancel();
+    _pushOpenSubscription?.cancel();
+    _observedAuth?.removeListener(_drainPendingPushOpen);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final auth = context.read<AuthProvider>();
+    if (_observedAuth == auth) return;
+    _observedAuth?.removeListener(_drainPendingPushOpen);
+    _observedAuth = auth..addListener(_drainPendingPushOpen);
+    _drainPendingPushOpen();
+  }
+
+  void _drainPendingPushOpen() {
+    final data = _pendingPushOpen;
+    final auth = _observedAuth;
+    if (data == null || auth == null || auth.isBootstrapping) return;
+    _pendingPushOpen = null;
+    if (auth.isAuthenticated && auth.role == AppUserRole.client) {
+      unawaited(_handlePushOpen(data));
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final context = _navigatorKey.currentContext;
+      if (context != null) {
+        unawaited(
+          context.read<EmptyLegNotificationProvider>().refreshUnreadCount(),
+        );
+      }
+    }
+  }
+
+  Future<void> _handlePushOpen(Map<String, dynamic> data) async {
+    if (data['domain'] != 'empty_legs') return;
+    final idValue = data['booking_id'];
+    final id =
+        idValue is int ? idValue : int.tryParse(idValue?.toString() ?? '');
+    final context = _navigatorKey.currentContext;
+    if (!mounted || context == null || id == null || id < 1) return;
+    final auth = context.read<AuthProvider>();
+    if (auth.isBootstrapping) {
+      _pendingPushOpen = Map<String, dynamic>.from(data);
+      return;
+    }
+    if (!auth.isAuthenticated || auth.role != AppUserRole.client) return;
+    await openEmptyLegBooking(context, id);
   }
 
   Future<void> _bindPaymentReturnLinks() async {

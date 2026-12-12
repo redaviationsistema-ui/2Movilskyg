@@ -1,5 +1,5 @@
+import java.io.IOException
 import java.util.Properties
-import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
@@ -9,17 +9,49 @@ plugins {
 }
 
 val releaseKeystoreProperties = Properties()
-val releaseKeystoreFile = rootProject.file("key.properties")
-if (releaseKeystoreFile.exists()) {
-    releaseKeystoreProperties.load(FileInputStream(releaseKeystoreFile))
+val releasePropertiesFile = rootProject.file("key.properties")
+val requiredSigningProperties = listOf("storePassword", "keyPassword", "keyAlias", "storeFile")
+val releaseSigningError = try {
+    if (!releasePropertiesFile.isFile) {
+        "Falta android/key.properties. Configura las credenciales de la clave de carga."
+    } else {
+        releasePropertiesFile.inputStream().use(releaseKeystoreProperties::load)
+        val missingProperties = requiredSigningProperties.filter {
+            releaseKeystoreProperties.getProperty(it).isNullOrBlank()
+        }
+        if (missingProperties.isNotEmpty()) {
+            "Completa estas propiedades en android/key.properties: ${missingProperties.joinToString()}."
+        } else {
+            val keystore = File(releaseKeystoreProperties.getProperty("storeFile"))
+            when {
+                !keystore.isAbsolute -> "storeFile debe indicar la ruta absoluta del keystore."
+                keystore.canonicalFile.toPath().startsWith(rootProject.projectDir.parentFile.canonicalFile.toPath()) ->
+                    "storeFile debe apuntar a un keystore externo al repositorio."
+                !keystore.isFile || !keystore.canRead() ->
+                    "El keystore indicado en storeFile no existe o no se puede leer."
+                else -> null
+            }
+        }
+    }
+} catch (_: IOException) {
+    "No se pudo leer la configuración de firma release. Revisa android/key.properties y storeFile."
+} catch (_: IllegalArgumentException) {
+    "android/key.properties tiene un formato inválido. Revisa las secuencias de escape."
 }
-val releaseBuildRequested = gradle.startParameter.taskNames.any {
-    it.contains("release", ignoreCase = true)
+
+// Runs for release variants even when another Gradle task requests them indirectly.
+val validateReleaseKeystore = tasks.register("validateReleaseKeystore") {
+    doLast {
+        releaseSigningError?.let { throw GradleException(it) }
+    }
 }
-if (releaseBuildRequested && !releaseKeystoreFile.exists()) {
-    throw GradleException(
-        "Falta android/key.properties. Configura un keystore externo antes de generar un build release."
-    )
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        tasks.matching { it.name == "pre${variantName}Build" }.configureEach {
+            dependsOn(validateReleaseKeystore)
+        }
+    }
 }
 
 android {
@@ -37,31 +69,29 @@ android {
         jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
-defaultConfig {
-    applicationId = "com.redsky.skygmovil"
+    defaultConfig {
+        applicationId = "com.redsky.skygmovil"
 
-    minSdk = flutter.minSdkVersion
-    targetSdk = flutter.targetSdkVersion
-    versionCode = flutter.versionCode
-    versionName = flutter.versionName
-}
+        minSdk = flutter.minSdkVersion
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
 
     signingConfigs {
-        if (releaseKeystoreFile.exists()) {
-            create("release") {
-                keyAlias = releaseKeystoreProperties["keyAlias"] as String
-                keyPassword = releaseKeystoreProperties["keyPassword"] as String
-                storeFile = file(releaseKeystoreProperties["storeFile"] as String)
-                storePassword = releaseKeystoreProperties["storePassword"] as String
+        create("release") {
+            if (releaseSigningError == null) {
+                keyAlias = releaseKeystoreProperties.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProperties.getProperty("keyPassword")
+                storeFile = File(releaseKeystoreProperties.getProperty("storeFile"))
+                storePassword = releaseKeystoreProperties.getProperty("storePassword")
             }
         }
     }
 
     buildTypes {
         release {
-            if (releaseKeystoreFile.exists()) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

@@ -6,42 +6,27 @@ import Vision
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var ocrChannel: FlutterMethodChannel?
-  private var registeredMessengerID: ObjectIdentifier?
-
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    NSLog("[iOS OCR] AppDelegate iniciado")
-    GeneratedPluginRegistrant.register(with: self)
-
-    if let controller = window?.rootViewController as? FlutterViewController {
-      NSLog("[iOS OCR] rootViewController disponible durante didFinishLaunchingWithOptions")
-      registerOcrChannel(
-        with: controller.binaryMessenger,
-        source: "didFinishLaunchingWithOptions.rootViewController"
-      )
-    } else {
-      NSLog("[iOS OCR] rootViewController es NIL durante didFinishLaunchingWithOptions")
-    }
-
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
-  }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    registerOcrChannel(
-      with: engineBridge.applicationRegistrar.messenger(),
-      source: "didInitializeImplicitFlutterEngine"
-    )
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    registerOcrChannel(with: messenger)
+
+    let platformChannel = FlutterMethodChannel(name: "redsky/platform", binaryMessenger: messenger)
+    platformChannel.setMethodCallHandler { call, result in
+      guard call.method == "isSimulator" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      #if targetEnvironment(simulator)
+        result(true)
+      #else
+        result(false)
+      #endif
+    }
   }
 
-  private func registerOcrChannel(with binaryMessenger: FlutterBinaryMessenger, source: String) {
-    let messengerID = ObjectIdentifier(binaryMessenger as AnyObject)
-    if registeredMessengerID == messengerID {
-      NSLog("[iOS OCR] MethodChannel redsky/ocr ya registrado source=%@", source)
-      return
-    }
-
+  private func registerOcrChannel(with binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "redsky/ocr", binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { [unowned self] call, result in
       NSLog("[iOS OCR] Metodo recibido: %@", call.method)
@@ -70,8 +55,7 @@ import Vision
     }
 
     ocrChannel = channel
-    registeredMessengerID = messengerID
-    NSLog("[iOS OCR] MethodChannel redsky/ocr registered successfully source=%@", source)
+    NSLog("[iOS OCR] MethodChannel redsky/ocr registered successfully")
   }
 
   private func recognizeText(at rawPath: String, result: @escaping FlutterResult) {

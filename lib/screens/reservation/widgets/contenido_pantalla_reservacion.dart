@@ -7,6 +7,7 @@ import '../../../core/acceso_comercial_cliente.dart';
 import '../../../models/aeropuerto.dart';
 import '../../../models/modelo_ruta.dart';
 import '../../../providers/proveedor_reservaciones.dart';
+import '../../cliente/empty_legs/pantalla_empty_legs.dart';
 import '../../cliente/tema_cliente.dart';
 import '../../cliente/widgets/widgets_flujo_movil_cliente.dart';
 
@@ -16,6 +17,7 @@ class ReservationScreenContent extends StatelessWidget {
     required this.reservation,
     this.scrollController,
     this.routeKeyForIndex,
+    this.showEmptyLegs = false,
     required this.primaryRoute,
     required this.suggestedAirports,
     required this.dateFormat,
@@ -46,6 +48,7 @@ class ReservationScreenContent extends StatelessWidget {
 
   final ReservationProvider reservation;
   final ScrollController? scrollController;
+  final bool showEmptyLegs;
   final GlobalKey Function(int index)? routeKeyForIndex;
   final RouteModel primaryRoute;
   final List<Airport> suggestedAirports;
@@ -100,6 +103,10 @@ class ReservationScreenContent extends StatelessWidget {
                 commercialState.hasPaidAccess || commercialState.canReserve,
           ),
           const SizedBox(height: 20),
+          if (showEmptyLegs) ...[
+            const EmptyLegHomeCard(),
+            const SizedBox(height: 20),
+          ],
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 280),
             switchInCurve: Curves.easeOutCubic,

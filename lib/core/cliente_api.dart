@@ -1774,6 +1774,18 @@ class ApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> postWithoutBody(
+    String path, {
+    bool authenticated = false,
+    Map<String, String>? headers,
+  }) async => _request(
+    path,
+    method: 'POST',
+    authenticated: authenticated,
+    headers: headers,
+    omitBody: true,
+  );
+
   Future<Map<String, dynamic>> delete(
     String path, {
     bool authenticated = false,
@@ -1914,6 +1926,7 @@ class ApiClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     bool expireSessionOnUnauthorized = true,
+    bool omitBody = false,
   }) async {
     final stopwatch = Stopwatch()..start();
     final response = await _send(
@@ -1924,6 +1937,7 @@ class ApiClient {
       body: body,
       query: query,
       headers: headers,
+      omitBody: omitBody,
     );
     if (AppEnvironment.current.allowsDiagnosticLogs) {
       debugPrint(
@@ -1949,6 +1963,7 @@ class ApiClient {
     Map<String, dynamic>? body,
     Map<String, String>? query,
     Map<String, String>? headers,
+    bool omitBody = false,
   }) async {
     final uri = _uri(candidate, path, query);
     final requestHeaders = {
@@ -1963,7 +1978,7 @@ class ApiClient {
           () => _httpClient.post(
             uri,
             headers: requestHeaders,
-            body: jsonEncode(body ?? {}),
+            body: omitBody ? null : jsonEncode(body ?? {}),
           ),
         );
         _logHttpResponse(method: method, uri: uri, response: response);
@@ -2146,7 +2161,8 @@ class ApiClient {
             : <String, dynamic>{'data': decodedRaw};
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (AppEnvironment.current.allowsDiagnosticLogs) {
+      if (AppEnvironment.current.allowsDiagnosticLogs &&
+          !path.startsWith('/client/empty-leg-bookings')) {
         debugPrint(
           '[API error] method=$method path=$path status=${response.statusCode} elapsedMs=${elapsed?.inMilliseconds ?? -1} bodyPreview="${_debugPreviewBody(response.body)}"',
         );

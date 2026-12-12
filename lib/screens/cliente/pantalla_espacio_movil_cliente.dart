@@ -10,6 +10,7 @@ import '../../services/servicio_notificaciones.dart';
 import '../../core/cliente_api.dart';
 import '../../core/client_request_matcher.dart';
 import '../reservation/pantalla_reservacion.dart';
+import 'empty_legs/pantalla_empty_legs.dart';
 import 'tema_cliente.dart';
 import 'views/pantalla_confirmacion_reserva_cliente.dart';
 import 'views/pantalla_contrato_cliente.dart';
@@ -89,6 +90,7 @@ class _ClientMobileWorkspaceScreenState
 
     final screens = [
       ReservationScreen(
+        showEmptyLegs: true,
         key: ValueKey('reservation-$_searchSession'),
         userInitial: userInitial,
         onQuoteReady: () => unawaited(_openResults(userInitial)),
@@ -264,6 +266,7 @@ class _ClientMobileWorkspaceScreenState
       case _TripsStage.list:
         return ClientHistoryScreen(
           showBackButton: false,
+          onOpenEmptyLegBookings: () => openEmptyLegBookings(context),
           onOpenSearch: () {
             setState(() {
               _selectedIndex = 0;

@@ -1,0 +1,536 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_stripe/flutter_stripe.dart';
+
+import '../core/cliente_api.dart';
+import '../models/empty_legs/empty_leg_booking.dart';
+import '../models/empty_legs/empty_leg_payment.dart';
+import '../services/servicio_pagos_empty_legs.dart';
+import 'proveedor_autenticacion.dart';
+
+abstract interface class EmptyLegPaymentSheet {
+  Future<bool> present({
+    required String publishableKey,
+    required String clientSecret,
+  });
+}
+
+class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
+  @override
+  Future<bool> present({
+    required String publishableKey,
+    required String clientSecret,
+  }) async {
+    try {
+      Stripe.publishableKey = publishableKey;
+      Stripe.urlScheme = 'redsky';
+      await Stripe.instance.applySettings();
+      await Stripe.instance.initPaymentSheet(
+        paymentSheetParameters: SetupPaymentSheetParameters(
+          paymentIntentClientSecret: clientSecret,
+          merchantDisplayName: 'Red Sky',
+          returnURL: 'redsky://cliente/empty-leg-payment',
+          allowsDelayedPaymentMethods: false,
+          style: ThemeMode.light,
+        ),
+      );
+      await Stripe.instance.presentPaymentSheet();
+      return true;
+    } on StripeException catch (error) {
+      if (error.error.code == FailureCode.Canceled) return false;
+      throw const EmptyLegPaymentSheetException(
+        'Stripe no pudo completar la hoja de pago.',
+      );
+    } catch (_) {
+      throw const EmptyLegPaymentSheetException(
+        'No pudimos abrir Stripe. Estamos verificando el intento con el servidor.',
+      );
+    }
+  }
+}
+
+class EmptyLegPaymentSheetException implements Exception {
+  const EmptyLegPaymentSheetException(this.message);
+  final String message;
+}
+
+class EmptyLegPaymentProvider extends ChangeNotifier {
+  EmptyLegPaymentProvider({
+    EmptyLegPaymentApi? service,
+    EmptyLegPaymentJournalStore? journal,
+    EmptyLegPaymentSheet? sheet,
+    EmptyLegPaymentRuntime runtime = EmptyLegPaymentRuntime.fromBuild,
+    Future<void> Function(Duration)? delay,
+  }) : _service = service ?? EmptyLegPaymentService(),
+       _journal = journal ?? EmptyLegPaymentIntentJournal(),
+       _sheet = sheet ?? StripeEmptyLegPaymentSheet(),
+       _runtime = runtime,
+       _delay = delay ?? Future<void>.delayed;
+
+  final EmptyLegPaymentApi _service;
+  final EmptyLegPaymentJournalStore _journal;
+  final EmptyLegPaymentSheet _sheet;
+  final EmptyLegPaymentRuntime _runtime;
+  final Future<void> Function(Duration) _delay;
+  AuthProvider? _auth;
+  String? _account;
+  bool _disposed = false;
+  bool _busy = false;
+  int _epoch = 0;
+  int? _bookingId;
+  EmptyLegPaymentAvailability? availability;
+  EmptyLegPaymentHistory? history;
+  EmptyLegPaymentAttempt? currentPayment;
+  EmptyLegBooking? confirmedBooking;
+  bool recoverableActiveAttempt = false;
+  String? errorMessage;
+  String? statusMessage;
+
+  bool get busy => _busy;
+  String? get account => _account;
+  bool get paymentsEnabled => _runtime.enabled;
+  bool get canRecoverPayment => _runtimeWithApiHost().allowsTestPayments;
+  String? get financialReviewCode =>
+      currentPayment?.failureCode == 'creation_outcome_uncertain'
+          ? currentPayment?.failureCode
+          : null;
+
+  void attachAuth(AuthProvider auth) {
+    if (identical(_auth, auth)) return;
+    _auth?.removeListener(_onAuthChanged);
+    _auth = auth;
+    auth.addListener(_onAuthChanged);
+    _onAuthChanged();
+  }
+
+  void _onAuthChanged() {
+    final auth = _auth;
+    final next =
+        auth != null && auth.isAuthenticated && auth.role == AppUserRole.client
+            ? auth.user?.id
+            : null;
+    bindAccount(next);
+  }
+
+  void bindAccount(String? next) {
+    if (_account == next || _disposed) return;
+    _account = next;
+    ++_epoch;
+    _busy = false;
+    _bookingId = null;
+    availability = null;
+    history = null;
+    currentPayment = null;
+    confirmedBooking = null;
+    recoverableActiveAttempt = false;
+    errorMessage = statusMessage = null;
+    notifyListeners();
+  }
+
+  bool _current(int epoch, String account) =>
+      !_disposed && epoch == _epoch && _account == account;
+
+  Future<void> refresh(int bookingId) async {
+    final account = _account;
+    if (account == null || _busy || _disposed) return;
+    final epoch = _epoch;
+    _bookingId = bookingId;
+    _busy = true;
+    errorMessage = null;
+    notifyListeners();
+    try {
+      final values = await Future.wait([
+        _service.availability(bookingId),
+        _service.history(bookingId),
+      ]);
+      if (!_current(epoch, account)) return;
+      availability = values[0] as EmptyLegPaymentAvailability;
+      history = values[1] as EmptyLegPaymentHistory;
+      final active = availability!.activeAttempt;
+      currentPayment = active;
+      recoverableActiveAttempt = false;
+      if (active != null) {
+        final journal = await _journal.read(account, bookingId, active.purpose);
+        if (!_current(epoch, account)) return;
+        recoverableActiveAttempt =
+            journal != null &&
+            (journal['payment_id'] == null ||
+                journal['payment_id'] == active.id);
+        if (journal != null && journal['payment_id'] != active.id) {
+          await _journal.write(account, bookingId, active.purpose, {
+            ...journal,
+            'payment_id': active.id,
+          });
+        }
+      }
+    } catch (failure) {
+      if (_current(epoch, account)) errorMessage = _safeError(failure);
+    } finally {
+      if (_current(epoch, account)) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> pay(int bookingId, String purpose) async {
+    final account = _account;
+    if (account == null || _busy || _disposed || _bookingId != bookingId) {
+      return;
+    }
+    final epoch = _epoch;
+    _busy = true;
+    errorMessage = null;
+    statusMessage = null;
+    confirmedBooking = null;
+    notifyListeners();
+    try {
+      final runtime = _runtimeWithApiHost();
+      if (!runtime.allowsTestPayments) {
+        throw const EmptyLegPaymentSheetException(
+          'Los pagos móviles están deshabilitados en este ambiente.',
+        );
+      }
+      final fresh = await _service.availability(bookingId);
+      if (!_current(epoch, account)) return;
+      availability = fresh;
+      if (!fresh.passengersComplete) {
+        throw const EmptyLegPaymentSheetException(
+          'Completa los pasajeros antes de pagar.',
+        );
+      }
+      if (fresh.financialStatus == 'review_required') {
+        throw const EmptyLegPaymentSheetException(
+          'Tu pago requiere revisión. No inicies otro intento.',
+        );
+      }
+
+      final active = fresh.activeAttempt;
+      Map<String, String>? journal;
+      if (active != null) {
+        if (active.purpose != purpose) {
+          throw const EmptyLegPaymentSheetException(
+            'Ya existe un pago pendiente para esta reservación. Resuélvelo antes de elegir otra opción.',
+          );
+        }
+        journal = await _journal.read(account, bookingId, purpose);
+        if (journal == null) {
+          currentPayment = active;
+          statusMessage =
+              'Existe un intento activo, pero falta su clave local de recuperación. No se iniciará otro cobro.';
+          await refresh(bookingId);
+          return;
+        }
+        if (journal['payment_id'] != null &&
+            journal['payment_id'] != active.id) {
+          throw const EmptyLegPaymentSheetException(
+            'La referencia local no coincide con el intento activo. No se iniciará otro cobro.',
+          );
+        }
+      } else {
+        if (!fresh.actions.containsKey(purpose)) {
+          throw const EmptyLegPaymentSheetException(
+            'Laravel no autoriza este tipo de pago en el estado actual.',
+          );
+        }
+        final previous = await _journal.read(account, bookingId, purpose);
+        if (previous != null && previous['payment_id'] != null) {
+          final old = await _service.payment(
+            bookingId,
+            previous['payment_id']!,
+          );
+          if (old.isActive) {
+            throw const EmptyLegPaymentSheetException(
+              'El intento anterior sigue activo. Consulta su estado antes de continuar.',
+            );
+          }
+          await _journal.remove(account, bookingId, purpose);
+        }
+        journal = await _journal.getOrCreate(account, bookingId, purpose);
+      }
+      if (!_current(epoch, account)) return;
+
+      statusMessage = 'Preparando el pago seguro…';
+      notifyListeners();
+      final created = await _service.createOrRecover(
+        bookingId: bookingId,
+        purpose: purpose,
+        idempotencyKey: journal['key']!,
+      );
+      if (!_current(epoch, account)) return;
+      currentPayment = created.payment;
+      await _journal.write(account, bookingId, purpose, {
+        ...journal,
+        'payment_id': created.payment.id,
+      });
+      if (!created.payment.canPresentPaymentSheet) {
+        await _verify(bookingId, created.payment.id, epoch, account);
+        return;
+      }
+      final secret = created.clientSecret;
+      if (secret == null || secret.isEmpty) {
+        statusMessage =
+            'El intento está registrado. Estamos verificando su resultado con el servidor.';
+        await _verify(bookingId, created.payment.id, epoch, account);
+        return;
+      }
+
+      statusMessage =
+          'Completa la tarjeta en Stripe. No cierres ni inicies otro pago mientras se verifica.';
+      notifyListeners();
+      try {
+        await _sheet.present(
+          publishableKey: runtime.publishableKey,
+          clientSecret: secret,
+        );
+      } on EmptyLegPaymentSheetException catch (failure) {
+        // PaymentSheet can fail after Stripe has received the confirmation.
+        // Keep the same journal and query Laravel instead of generating a key.
+        statusMessage = failure.message;
+      }
+      if (!_current(epoch, account)) return;
+      statusMessage =
+          'Estamos verificando el estado de tu pago. No realices otro pago mientras se confirma esta operación.';
+      await _verify(bookingId, created.payment.id, epoch, account);
+    } catch (failure) {
+      if (_current(epoch, account)) {
+        errorMessage = _safeError(failure);
+        if (failure is ApiException &&
+            (failure.statusCode == null || failure.statusCode! >= 500)) {
+          statusMessage =
+              'El resultado puede estar pendiente. Conservamos la misma referencia y no se iniciará otro cobro.';
+        }
+      }
+    } finally {
+      if (_current(epoch, account)) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Recupera únicamente el intento activo reportado por Laravel. No crea pagos.
+  Future<void> recoverActiveAttempt(int bookingId) async {
+    final account = _account;
+    final known = availability?.activeAttempt;
+    if (account == null || _busy || _disposed || _bookingId != bookingId ||
+        known == null || known.status != 'requires_action') {
+      return;
+    }
+    final epoch = _epoch;
+    _busy = true;
+    errorMessage = null;
+    statusMessage = null;
+    notifyListeners();
+    try {
+      final runtime = _runtimeWithApiHost();
+      if (!runtime.allowsTestPayments) {
+        throw const EmptyLegPaymentSheetException(
+          'La recuperación de pagos está deshabilitada en este ambiente.',
+        );
+      }
+      final booking = await _service.booking(bookingId);
+      if (!_current(epoch, account)) return;
+      if (booking.status != EmptyLegBookingStatus.held) {
+        throw const EmptyLegPaymentSheetException(
+          'La reservación ya no permite recuperar este intento.',
+        );
+      }
+      final fresh = await _service.availability(bookingId);
+      if (!_current(epoch, account)) return;
+      final active = fresh.activeAttempt;
+      if (active == null || active.id != known.id ||
+          active.status != 'requires_action' ||
+          fresh.financialStatus == 'review_required') {
+        availability = fresh;
+        throw const EmptyLegPaymentSheetException(
+          'Laravel ya no autoriza recuperar este intento. Actualiza su estado.',
+        );
+      }
+      final detail = await _service.payment(bookingId, active.id);
+      if (!_current(epoch, account)) return;
+      if (detail.id != active.id || detail.status != 'requires_action') {
+        throw const EmptyLegPaymentSheetException(
+          'El intento ya no requiere autenticación. No se abrirá Stripe.',
+        );
+      }
+      final recovered = await _service.recover(
+        bookingId: bookingId,
+        paymentId: active.id,
+      );
+      if (!_current(epoch, account)) return;
+      if (recovered.payment.id != active.id ||
+          recovered.payment.status != 'requires_action') {
+        throw const FormatException('Laravel devolvió un intento distinto.');
+      }
+      currentPayment = recovered.payment;
+      final secret = recovered.clientSecret;
+      if (secret == null || secret.isEmpty) {
+        statusMessage = 'Laravel no autorizó abrir PaymentSheet. Consulta el estado del pago.';
+        await _verify(bookingId, active.id, epoch, account);
+        return;
+      }
+      statusMessage = 'Se recuperó el mismo intento. Completa la autenticación para continuar.';
+      notifyListeners();
+      try {
+        await _sheet.present(publishableKey: runtime.publishableKey, clientSecret: secret);
+      } on EmptyLegPaymentSheetException catch (failure) {
+        statusMessage = failure.message;
+      }
+      if (!_current(epoch, account)) return;
+      await _verify(bookingId, active.id, epoch, account);
+    } catch (failure) {
+      if (_current(epoch, account)) errorMessage = _safeError(failure);
+    } finally {
+      if (_current(epoch, account)) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  EmptyLegPaymentRuntime _runtimeWithApiHost() {
+    return EmptyLegPaymentRuntime(
+      enabled: _runtime.enabled,
+      publishableKey: _runtime.publishableKey,
+      appEnvironment: _runtime.appEnvironment,
+      apiHost: _service.apiHost,
+    );
+  }
+
+  Future<void> reconcile(int bookingId, String paymentId) async {
+    final account = _account;
+    if (account == null || _busy || _disposed) return;
+    final epoch = _epoch;
+    _busy = true;
+    statusMessage =
+        'Estamos verificando el estado de tu pago. No realices otro pago mientras se confirma esta operación.';
+    errorMessage = null;
+    notifyListeners();
+    try {
+      await _verify(bookingId, paymentId, epoch, account);
+    } catch (failure) {
+      if (_current(epoch, account)) errorMessage = _safeError(failure);
+    } finally {
+      if (_current(epoch, account)) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _verify(
+    int bookingId,
+    String paymentId,
+    int epoch,
+    String account,
+  ) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (!_current(epoch, account)) return;
+      try {
+        currentPayment = await _service.reconcile(bookingId, paymentId);
+        if (currentPayment!.status == 'succeeded' ||
+            currentPayment!.status == 'cancelled' ||
+            currentPayment!.status == 'failed' ||
+            currentPayment!.status == 'requires_action') {
+          break;
+        }
+      } catch (failure) {
+        lastError = failure;
+        if (failure is ApiException &&
+            failure.payload?['code'] != 'PAYMENT_REFERENCE_NOT_READY' &&
+            failure.statusCode != null &&
+            failure.statusCode != 503) {
+          break;
+        }
+      }
+      if (attempt < 2) await _delay(const Duration(seconds: 2));
+    }
+    if (!_current(epoch, account)) return;
+    if (lastError != null && currentPayment?.status != 'succeeded') {
+      errorMessage =
+          'No pudimos confirmar todavía el estado del pago. Puedes consultar esta reservación más tarde; no repitas el cobro.';
+    }
+    final booking = await _service.booking(bookingId);
+    if (!_current(epoch, account)) return;
+    confirmedBooking =
+        booking.status == EmptyLegBookingStatus.confirmed ? booking : null;
+    if (confirmedBooking != null) {
+      statusMessage = 'Laravel confirmó la reservación.';
+    } else if (booking.financial?.status == 'refund_pending') {
+      statusMessage =
+          'El pago fue recibido tarde y la devolución está pendiente.';
+    } else if (booking.financial?.status == 'review_required') {
+      statusMessage = 'El movimiento requiere revisión. No inicies otro pago.';
+    } else if (currentPayment?.status == 'succeeded') {
+      statusMessage =
+          'Stripe recibió el pago, pero Laravel todavía no confirma el vuelo.';
+    } else {
+      statusMessage =
+          'La reservación sigue pendiente de confirmación por Laravel.';
+    }
+    availability = await _service.availability(bookingId);
+    history = await _service.history(bookingId);
+  }
+
+  Future<void> refreshHistory(int bookingId) async {
+    final account = _account;
+    if (account == null || _busy) return;
+    final epoch = _epoch;
+    _busy = true;
+    errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.history(bookingId);
+      if (_current(epoch, account)) history = result;
+    } catch (failure) {
+      if (_current(epoch, account)) errorMessage = _safeError(failure);
+    } finally {
+      if (_current(epoch, account)) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  String _safeError(Object failure) {
+    if (failure is ApiException) {
+      final code = failure.payload?['code']?.toString();
+      return switch (code) {
+        'PAYMENT_ATTEMPT_IN_PROGRESS' =>
+          'Ya existe un intento pendiente. Recupéralo antes de iniciar otro pago.',
+        'PAYMENT_NOT_AVAILABLE' =>
+          'Este pago no está disponible. Actualiza la reservación.',
+        'PAYMENT_CREATION_UNCERTAIN' || 'PAYMENT_REFERENCE_NOT_READY' =>
+          'El resultado del intento aún es incierto. Conservamos la misma clave; consulta el estado antes de continuar.',
+        'PAYMENT_CREATION_REQUIRES_REVIEW' =>
+          'El intento requiere revisión. No realices otro pago.',
+        'EMPTY_LEG_PAYMENTS_UNAVAILABLE' =>
+          'Los pagos de Empty Legs están deshabilitados en este ambiente.',
+        'PAYMENT_RECONCILIATION_UNAVAILABLE' =>
+          'La conciliación no está disponible. El resultado sigue pendiente.',
+        _ =>
+          failure.statusCode == 401
+              ? 'Tu sesión venció. Inicia sesión nuevamente y consulta la reservación.'
+              : failure.statusCode == 429
+              ? 'Espera antes de volver a consultar el estado del pago.'
+              : failure.statusCode == 404
+              ? 'No se encontró esta reservación o no pertenece a esta cuenta.'
+              : 'No pudimos completar la operación. Actualiza el estado antes de volver a intentar.',
+      };
+    }
+    if (failure is EmptyLegPaymentSheetException) return failure.message;
+    if (failure is FormatException) return failure.message;
+    return 'No pudimos consultar el pago. Su estado puede seguir pendiente.';
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++_epoch;
+    _auth?.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+}

@@ -14,6 +14,8 @@ import '../../../models/aeronave.dart';
 import '../../../models/aeropuerto.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
+import '../../../providers/proveedor_notificaciones_empty_legs.dart';
+import '../empty_legs/pantalla_notificaciones_empty_legs.dart';
 import '../../../services/servicio_aeropuertos.dart';
 import '../tema_cliente.dart';
 import '../views/pantalla_detalle_aeronave_cliente.dart';
@@ -209,6 +211,7 @@ class ClientFlightsList extends StatefulWidget {
     required this.description,
     this.showBackButton = true,
     this.onOpenSearch,
+    this.onOpenEmptyLegBookings,
     this.onOpenContract,
     this.onOpenPayment,
     this.onCommercialAccessRequired,
@@ -219,6 +222,7 @@ class ClientFlightsList extends StatefulWidget {
   final String description;
   final bool showBackButton;
   final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenEmptyLegBookings;
   final ValueChanged<Map<String, dynamic>>? onOpenContract;
   final ValueChanged<Map<String, dynamic>>? onOpenPayment;
   final VoidCallback? onCommercialAccessRequired;
@@ -389,10 +393,21 @@ class _ClientFlightsListState extends State<ClientFlightsList>
                   flightCount: allRequests.length,
                   showBackButton: widget.showBackButton,
                   onBack: () => Navigator.pop(context),
-                  onNotifications:
-                      () => _showActionMessage('Sin notificaciones nuevas.'),
+                  onNotifications: () => openEmptyLegNotifications(context),
                 ),
               ),
+              if (widget.onOpenEmptyLegBookings != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: OutlinedButton.icon(
+                    onPressed: widget.onOpenEmptyLegBookings,
+                    icon: const Icon(Icons.flight_takeoff),
+                    label: const Text('Mis apartados Empty Legs'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFD7B15D),
+                    ),
+                  ),
+                ),
               if (featuredFlightIsVisible) ...[
                 const SizedBox(height: 18),
                 _FlightsReveal(
@@ -2143,7 +2158,44 @@ class _PremiumFlightsHeader extends StatelessWidget {
                 backgroundColor: const Color(0xFF101C2D),
                 minimumSize: const Size(44, 44),
               ),
-              icon: const Icon(Icons.notifications_none_rounded, size: 24),
+              icon: Builder(
+                builder: (context) {
+                  final unread =
+                      Provider.of<EmptyLegNotificationProvider?>(
+                        context,
+                      )?.unreadCount;
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.notifications_none_rounded, size: 24),
+                      if ((unread ?? 0) > 0)
+                        Positioned(
+                          right: -8,
+                          top: -7,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            constraints: const BoxConstraints(
+                              minWidth: 16,
+                              minHeight: 16,
+                            ),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFB74141),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              unread! > 99 ? '99+' : '$unread',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ],
         ),
