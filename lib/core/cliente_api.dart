@@ -6,11 +6,15 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:path/path.dart' as path;
+import 'package:uuid/uuid.dart';
 
 import 'config/app_environment.dart';
 import 'idempotency_key.dart';
 import '../models/flight_brief.dart';
 import '../models/client_operation_tracking.dart';
+
+const _emptyLegLocalTrace = bool.fromEnvironment('EMPTY_LEG_LOCAL_TRACE');
+const _emptyLegLocalRunId = String.fromEnvironment('EMPTY_LEG_LOCAL_RUN_ID');
 
 class BackendUser {
   final String id;
@@ -90,8 +94,10 @@ class ApiClient {
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw StateError('API_BASE_URL no es una URL valida.');
     }
-    if (uri.scheme != 'https' &&
-        !const bool.fromEnvironment('ALLOW_HTTP_API')) {
+    final localHttpAllowed = const bool.fromEnvironment('ALLOW_HTTP_API') &&
+        uri.scheme == 'http' &&
+        const {'127.0.0.1', '::1', 'localhost'}.contains(uri.host);
+    if (uri.scheme != 'https' && !localHttpAllowed) {
       throw StateError('API_BASE_URL debe utilizar HTTPS.');
     }
     return value.replaceAll(RegExp(r'/+$'), '');
@@ -1970,6 +1976,16 @@ class ApiClient {
       ..._headers(authenticated: authenticated),
       ...?headers,
     };
+    final traceRequestId = _shouldTraceEmptyLegRequest(uri)
+        ? Uuid().v4()
+        : null;
+    if (traceRequestId != null) {
+      requestHeaders.addAll({
+        'X-Empty-Leg-Test-Source': 'flutter',
+        'X-Empty-Leg-Test-Run': _emptyLegLocalRunId,
+        'X-Empty-Leg-Request-ID': traceRequestId,
+      });
+    }
     if (_shouldLogQuoteTraffic(path)) {}
 
     switch (method) {
@@ -1981,7 +1997,7 @@ class ApiClient {
             body: omitBody ? null : jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response);
+        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
       case 'PATCH':
         final response = await _guardHttpRequest(
@@ -1991,7 +2007,7 @@ class ApiClient {
             body: jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response);
+        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
       case 'PUT':
         final response = await _guardHttpRequest(
@@ -2001,19 +2017,19 @@ class ApiClient {
             body: jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response);
+        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
       case 'DELETE':
         final response = await _guardHttpRequest(
           () => _httpClient.delete(uri, headers: requestHeaders),
         );
-        _logHttpResponse(method: method, uri: uri, response: response);
+        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
       default:
         final response = await _guardHttpRequest(
           () => _httpClient.get(uri, headers: requestHeaders),
         );
-        _logHttpResponse(method: method, uri: uri, response: response);
+        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
     }
   }
@@ -2064,8 +2080,27 @@ class ApiClient {
     required String method,
     required Uri uri,
     required http.Response response,
+    String? requestId,
   }) {
-    if (_shouldLogQuoteTraffic(uri.path)) {}
+    if (requestId != null) {
+      debugPrint(
+        '[Empty Legs local trace] request=$requestId method=$method '
+        'path=${uri.path} status=${response.statusCode}',
+      );
+    }
+  }
+
+  bool _shouldTraceEmptyLegRequest(Uri uri) {
+    if (!_emptyLegLocalTrace || !kDebugMode || _emptyLegLocalRunId.isEmpty ||
+        !const {'127.0.0.1', '::1', 'localhost'}.contains(uri.host)) {
+      return false;
+    }
+    final path = uri.path;
+    return path.endsWith('/auth/login') ||
+        path.endsWith('/auth/me') ||
+        path.contains('/client/empty-legs/') ||
+        path.endsWith('/client/empty-legs') ||
+        path.contains('/client/empty-leg-bookings');
   }
 
   bool _shouldLogQuoteTraffic(String path) {

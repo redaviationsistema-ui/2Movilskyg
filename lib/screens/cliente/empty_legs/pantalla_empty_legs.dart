@@ -11,6 +11,7 @@ import '../../../providers/proveedor_empty_legs.dart';
 import '../../../providers/proveedor_reservas_empty_legs.dart';
 import '../../../widgets/selector_aeropuerto.dart';
 import '../tema_cliente.dart';
+import 'empty_leg_components.dart';
 import 'empty_leg_format.dart';
 import 'pantalla_pago_empty_leg.dart';
 
@@ -165,6 +166,16 @@ class _EmptyLegCatalogScreenState extends State<EmptyLegCatalogScreen> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(16),
                         children: [
+                          _CatalogHero(
+                            count:
+                                state.loading && legs.isEmpty
+                                    ? null
+                                    : legs.length,
+                            isFiltered:
+                                state.origin != null ||
+                                state.destination != null,
+                          ),
+                          const SizedBox(height: 16),
                           Wrap(
                             spacing: 8,
                             runSpacing: 4,
@@ -193,10 +204,17 @@ class _EmptyLegCatalogScreenState extends State<EmptyLegCatalogScreen> {
                             ],
                           ),
                           const SizedBox(height: 12),
-                          if (state.loading)
+                          if (state.loading && legs.isNotEmpty)
                             const LinearProgressIndicator(
                               semanticsLabel: 'Cargando vuelos',
                             ),
+                          if (state.loading && legs.isEmpty) ...[
+                            const EmptyLegSkeleton(),
+                            const SizedBox(height: 12),
+                            const EmptyLegSkeleton(),
+                            const SizedBox(height: 12),
+                            const EmptyLegSkeleton(),
+                          ],
                           if (state.error != null)
                             _Message(
                               text: state.error!,
@@ -399,8 +417,6 @@ class _Filters {
 
 String _filterLabel(Airport airport) =>
     airport.iata ?? airport.icao ?? airport.name;
-String _airport(EmptyLegAirport? airport) =>
-    airport?.label ?? 'Aeropuerto sin datos';
 const _title = TextStyle(fontSize: 19, fontWeight: FontWeight.w700);
 
 class _FlightCard extends StatelessWidget {
@@ -411,41 +427,112 @@ class _FlightCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final publication = leg.publication;
+    final inventory = publication?.inventory;
+    final available = inventory?.available;
+    final canBook = inventory?.canBook == true && (available ?? 0) > 0;
+    String city(EmptyLegAirport? airport) =>
+        airport?.city ?? airport?.name ?? 'Ciudad no disponible';
+    String code(EmptyLegAirport? airport) =>
+        airport?.icao ?? airport?.iata ?? '—';
+    final palette = context.clientPalette;
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.flight, color: ClientThemeColors.accent, size: 22),
-          const SizedBox(height: 6),
-          Text(
-            '${_airport(leg.origin)} → ${_airport(leg.destination)}',
-            style: _title,
+          Row(
+            children: [
+              const Expanded(child: EmptyLegEyebrow('Vuelo disponible')),
+              if (available != null)
+                EmptyLegStatusBadge(
+                  label: canBook ? '$available lugares' : 'Agotado',
+                  positive: canBook,
+                ),
+            ],
           ),
-          Text(leg.aircraft?.model ?? 'Aeronave sin datos'),
-          Text(emptyLegDate(leg.departure, leg.origin?.timezone)),
-          const SizedBox(height: 8),
-          Text(
-            '${emptyLegMoney(publication?.priceMinor, publication?.currency)} por asiento',
-            style: const TextStyle(
-              color: ClientThemeColors.accent,
-              fontWeight: FontWeight.w700,
-            ),
+          const SizedBox(height: 14),
+          EmptyLegRouteBanner(
+            compact: true,
+            originCode: code(leg.origin),
+            originCity: city(leg.origin),
+            destinationCode: code(leg.destination),
+            destinationCity: city(leg.destination),
           ),
-          Text('Asientos ofrecidos · ${publication?.offeredSeats ?? '—'}'),
-          if (publication?.inventory.available case final int available)
-            Text(
-              available == 0
-                  ? 'Agotado · 0 lugares disponibles'
-                  : 'Lugares disponibles · $available',
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _InfoPill(
+                icon: Icons.schedule_rounded,
+                label: emptyLegDate(leg.departure, leg.origin?.timezone),
+              ),
+              if (leg.aircraft?.model case final String model)
+                _InfoPill(
+                  icon: Icons.airplanemode_active_rounded,
+                  label: model,
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${emptyLegMoney(publication?.priceMinor, publication?.currency)} por asiento',
+                style: TextStyle(
+                  color: palette.accent,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Asientos ofrecidos · ${publication?.offeredSeats ?? '—'}',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    'Anticipo ${publication?.depositPercent == null ? '—' : '${publication!.depositPercent}%'}',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (publication?.deadline != null) ...[
+            const SizedBox(height: 9),
+            _InfoPill(
+              icon: Icons.event_busy_rounded,
+              label:
+                  'Cierre · ${emptyLegDate(publication?.deadline, leg.origin?.timezone)}',
             ),
-          if ((publication?.inventory.available ?? 0) > 0 &&
+          ],
+          if (available != null &&
+              available > 0 &&
               publication?.inventory.canBook == false)
-            const Text('Apartados no disponibles'),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Apartados no disponibles',
+                style: TextStyle(color: palette.textSecondary),
+              ),
+            ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
               onPressed: onOpen,
-              child: const Text('Ver vuelo'),
+              icon: const Icon(Icons.arrow_forward_rounded),
+              label: const Text('Ver vuelo'),
             ),
           ),
         ],
@@ -461,78 +548,115 @@ class _FlightDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final publication = leg.publication;
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    String city(EmptyLegAirport? airport) =>
+        airport?.city ?? airport?.name ?? 'Ciudad no disponible';
+    String code(EmptyLegAirport? airport) =>
+        airport?.icao ?? airport?.iata ?? '—';
+    return Column(
       children: [
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
             children: [
-              const Icon(Icons.flight_takeoff, color: ClientThemeColors.accent),
-              const Text('Aeronave', style: _title),
-              Text(leg.aircraft?.model ?? 'Aeronave sin datos'),
-              if (leg.aircraft?.category case final String category)
-                Text(category),
-              if (leg.aircraft?.capacity case final int capacity)
-                Text('Capacidad · $capacity pasajeros'),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Itinerario', style: _title),
-              _Fact(
-                'Salida · ${_airport(leg.origin)}',
-                emptyLegDate(leg.departure, leg.origin?.timezone),
-              ),
-              _Fact(
-                'Llegada · ${_airport(leg.destination)}',
-                emptyLegDate(leg.arrival, leg.destination?.timezone),
-              ),
-              if (leg.duration != null)
-                _Fact('Duración estimada', emptyLegDuration(leg.duration)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Información comercial', style: _title),
-              _Fact(
-                'Precio por asiento',
-                emptyLegMoney(publication?.priceMinor, publication?.currency),
-              ),
-              _Fact(
-                'Asientos ofrecidos',
-                publication?.offeredSeats?.toString() ?? '—',
-              ),
-              _Fact(
-                'Anticipo',
-                publication?.depositPercent == null
-                    ? '—'
-                    : '${publication!.depositPercent}%',
-              ),
-              _Fact(
-                'Anticipo estimado por asiento',
-                emptyLegMoney(
-                  publication?.estimatedDeposit,
-                  publication?.currency,
+              _Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const EmptyLegEyebrow('Tu próximo trayecto'),
+                    const SizedBox(height: 12),
+                    EmptyLegRouteBanner(
+                      originCode: code(leg.origin),
+                      originCity: city(leg.origin),
+                      destinationCode: code(leg.destination),
+                      destinationCity: city(leg.destination),
+                    ),
+                    const SizedBox(height: 13),
+                    Text(
+                      '${emptyLegDate(leg.departure, leg.origin?.timezone)}${leg.duration == null ? '' : '  ·  ${emptyLegDuration(leg.duration)}'}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Llegada · ${emptyLegDate(leg.arrival, leg.destination?.timezone)}',
+                      style: TextStyle(
+                        color: context.clientPalette.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              _Fact(
-                'Fecha límite de reservación',
-                emptyLegDate(publication?.deadline, leg.origin?.timezone),
+              const SizedBox(height: 12),
+              _Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const EmptyLegEyebrow('Aeronave'),
+                    const SizedBox(height: 7),
+                    Text(
+                      leg.aircraft?.model ?? 'Información no disponible',
+                      style: _title,
+                    ),
+                    if (leg.aircraft?.category case final String category)
+                      Text(
+                        category,
+                        style: TextStyle(
+                          color: context.clientPalette.textSecondary,
+                        ),
+                      ),
+                    if (leg.aircraft?.capacity case final int capacity)
+                      Text('Capacidad · $capacity pasajeros'),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              _Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const EmptyLegEyebrow('Información comercial'),
+                    const SizedBox(height: 5),
+                    _Fact(
+                      'Precio por asiento',
+                      emptyLegMoney(
+                        publication?.priceMinor,
+                        publication?.currency,
+                      ),
+                    ),
+                    _Fact(
+                      'Asientos ofrecidos',
+                      publication?.offeredSeats?.toString() ?? '—',
+                    ),
+                    _Fact(
+                      'Anticipo',
+                      publication?.depositPercent == null
+                          ? '—'
+                          : '${publication!.depositPercent}%',
+                    ),
+                    _Fact(
+                      'Anticipo estimado por asiento',
+                      emptyLegMoney(
+                        publication?.estimatedDeposit,
+                        publication?.currency,
+                      ),
+                    ),
+                    _Fact(
+                      'Cierre de reservaciones',
+                      emptyLegDate(publication?.deadline, leg.origin?.timezone),
+                    ),
+                    _InventorySummary(publication: publication),
+                  ],
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        _BookingOffer(leg: leg),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+            child: _BookingOffer(leg: leg),
+          ),
+        ),
       ],
     );
   }
@@ -549,8 +673,11 @@ class _Fact extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: ClientThemeColors.muted)),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text(
+          label,
+          style: TextStyle(color: context.clientPalette.textSecondary),
+        ),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
       ],
     ),
   );
@@ -561,16 +688,9 @@ class _Panel extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: ClientThemeColors.surface,
-      border: Border.all(color: ClientThemeColors.border),
-      borderRadius: BorderRadius.circular(18),
-    ),
+  Widget build(BuildContext context) => EmptyLegPanel(
     child: DefaultTextStyle.merge(
-      style: const TextStyle(color: ClientThemeColors.text),
+      style: TextStyle(color: context.clientPalette.textPrimary),
       child: child,
     ),
   );
@@ -586,9 +706,26 @@ class _Message extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(liveRegion: true, child: Text(text)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline_rounded,
+              color: context.clientPalette.accent,
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Semantics(liveRegion: true, child: Text(text))),
+          ],
+        ),
         if (onRetry != null)
-          TextButton(onPressed: onRetry, child: const Text('Reintentar')),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Reintentar'),
+            ),
+          ),
       ],
     ),
   );
@@ -601,26 +738,199 @@ class _Shell extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: ThemeData.dark(useMaterial3: true).copyWith(
-      colorScheme: const ColorScheme.dark(
-        primary: ClientThemeColors.accent,
-        onPrimary: ClientThemeColors.textOnAccent,
-        surface: ClientThemeColors.surface,
+  Widget build(BuildContext context) {
+    final colors = context.clientPalette;
+    final parentTheme = Theme.of(context);
+    return Theme(
+      data: parentTheme.copyWith(
+        scaffoldBackgroundColor: colors.background,
+        appBarTheme: parentTheme.appBarTheme.copyWith(
+          backgroundColor: colors.background,
+          foregroundColor: colors.textPrimary,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
       ),
-      textTheme: Theme.of(context).textTheme.apply(
-        bodyColor: ClientThemeColors.text,
-        displayColor: ClientThemeColors.text,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        appBar: AppBar(
+          title: Text(title),
+          actions: [if (action != null) action!],
+        ),
+        body: SafeArea(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: colors.appGradient,
+              ),
+            ),
+            child: child,
+          ),
+        ),
       ),
-    ),
-    child: Scaffold(
-      backgroundColor: ClientThemeColors.bg,
-      appBar: AppBar(
-        title: Text(title),
-        backgroundColor: ClientThemeColors.bg,
-        actions: [if (action != null) action!],
+    );
+  }
+}
+
+class _CatalogHero extends StatelessWidget {
+  const _CatalogHero({required this.count, required this.isFiltered});
+  final int? count;
+  final bool isFiltered;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.clientPalette;
+    return Container(
+      padding: const EdgeInsets.all(21),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: palette.heroGradient),
+        borderRadius: BorderRadius.circular(25),
+        border: Border.all(color: palette.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .16),
+            blurRadius: 25,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
-      body: SafeArea(child: child),
-    ),
-  );
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Icon(Icons.flight_takeoff_rounded, color: palette.accent),
+              const EmptyLegEyebrow('Sky Group · vuelos privados'),
+            ],
+          ),
+          const SizedBox(height: 13),
+          Text(
+            'Tu próximo vuelo,\ncon una ruta extraordinaria.',
+            style: TextStyle(
+              color: palette.heroTextPrimary,
+              fontSize: 23,
+              height: 1.13,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            isFiltered
+                ? 'Resultados para tus aeropuertos seleccionados.'
+                : 'Lugares disponibles en vuelos de reposicionamiento seleccionados.',
+            style: TextStyle(color: palette.heroTextSecondary, height: 1.35),
+          ),
+          const SizedBox(height: 15),
+          if (count != null)
+            EmptyLegStatusBadge(
+              label: '$count ${count == 1 ? 'vuelo' : 'vuelos'} en esta página',
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoPill extends StatelessWidget {
+  const _InfoPill({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.clientPalette;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 300),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: palette.surfaceSoft,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: palette.accent),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: palette.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InventorySummary extends StatelessWidget {
+  const _InventorySummary({required this.publication});
+  final EmptyLegPublication? publication;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = publication;
+    if (value == null) return const SizedBox.shrink();
+    final inventory = value.inventory;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const EmptyLegEyebrow('Inventario'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _InventoryPill('Ofrecidos', value.offeredSeats),
+              _InventoryPill('Apartados', inventory.held),
+              _InventoryPill('Confirmados', inventory.confirmed),
+              _InventoryPill('Disponibles', inventory.available),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InventoryPill extends StatelessWidget {
+  const _InventoryPill(this.label, this.value);
+  final String label;
+  final int? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.clientPalette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceSoft,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(color: colors.textSecondary, fontSize: 10),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value?.toString() ?? '—',
+            style: const TextStyle(fontWeight: FontWeight.w900),
+          ),
+        ],
+      ),
+    );
+  }
 }

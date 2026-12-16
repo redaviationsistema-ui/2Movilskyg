@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../../../models/empty_legs/empty_leg_payment.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_pagos_empty_legs.dart';
+import '../tema_cliente.dart';
+import 'empty_leg_components.dart';
 
 String emptyLegPaymentAmount(int minor, String currency) {
   final whole = minor ~/ 100;
@@ -74,262 +76,308 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     final availability = state.availability;
     final active = state.currentPayment ?? availability?.activeAttempt;
     final canPay = authAccount == widget.account;
-    final navy = const Color(0xFF102A43);
-    final gold = const Color(0xFFC9A44C);
+    final palette = context.clientPalette;
+    final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Pagos Empty Legs'),
-        actions: [
-          IconButton(
-            tooltip: 'Actualizar estado',
-            onPressed: state.busy || !canPay ? null : _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
+    return Theme(
+      data: theme.copyWith(
+        appBarTheme: theme.appBarTheme.copyWith(
+          backgroundColor: palette.background,
+          foregroundColor: palette.textPrimary,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
+        scaffoldBackgroundColor: palette.background,
       ),
-      body:
-          !canPay
-              ? const Center(child: Text('Inicia sesión para ver este pago.'))
-              : RefreshIndicator(
-                onRefresh: _refresh,
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (state.busy) const LinearProgressIndicator(),
-                    if (state.errorMessage case final String error)
-                      _PaymentNotice(
-                        text: error,
-                        onRetry: state.busy ? null : _refresh,
-                      ),
-                    if (state.statusMessage case final String message)
-                      _PaymentNotice(text: message),
-                    if (!state.paymentsEnabled)
-                      const _PaymentNotice(
-                        text:
-                            'Los pagos móviles están deshabilitados en esta compilación.',
-                      ),
-                    if (availability != null) ...[
-                      _PaymentCard(
-                        title: 'Resumen de reservación',
-                        children: [
-                          _PaymentRow('Estado', availability.bookingStatus),
-                          _PaymentRow(
-                            'Estado financiero',
-                            availability.financialStatus,
+      child: Scaffold(
+        backgroundColor: palette.background,
+        appBar: AppBar(
+          title: const Text('Pagos Empty Legs'),
+          actions: [
+            IconButton(
+              tooltip: 'Actualizar estado',
+              onPressed: state.busy || !canPay ? null : _refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: EmptyLegGradientBody(
+          child:
+              !canPay
+                  ? const Center(
+                    child: Text('Inicia sesión para ver este pago.'),
+                  )
+                  : RefreshIndicator(
+                    onRefresh: _refresh,
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (state.busy && availability == null) ...[
+                          const EmptyLegSkeleton(),
+                          const SizedBox(height: 12),
+                          const EmptyLegSkeleton(),
+                        ] else if (state.busy)
+                          const LinearProgressIndicator(),
+                        if (state.errorMessage case final String error)
+                          _PaymentNotice(
+                            text: error,
+                            onRetry: state.busy ? null : _refresh,
                           ),
-                          _PaymentRow(
-                            'Total pactado',
-                            emptyLegPaymentAmount(
-                              availability.totalMinor,
-                              availability.currency,
-                            ),
+                        if (state.statusMessage case final String message)
+                          _PaymentNotice(text: message),
+                        if (!state.paymentsEnabled)
+                          const _PaymentNotice(
+                            text:
+                                'Los pagos móviles están deshabilitados en esta compilación.',
                           ),
-                          _PaymentRow(
-                            'Recibido',
-                            emptyLegPaymentAmount(
-                              availability.paidMinor,
-                              availability.currency,
-                            ),
+                        if (availability != null) ...[
+                          _PaymentCard(
+                            title: 'Resumen financiero',
+                            children: [
+                              EmptyLegStatusBadge(
+                                label: availability.bookingStatus,
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                           ),
-                          _PaymentRow(
-                            'Devuelto',
-                            emptyLegPaymentAmount(
-                              availability.refundedMinor,
-                              availability.currency,
-                            ),
+                          _PaymentCard(
+                            title: 'Resumen de reservación',
+                            children: [
+                              _PaymentRow('Estado', availability.bookingStatus),
+                              _PaymentRow(
+                                'Estado financiero',
+                                availability.financialStatus,
+                              ),
+                              _PaymentRow(
+                                'Total pactado',
+                                emptyLegPaymentAmount(
+                                  availability.totalMinor,
+                                  availability.currency,
+                                ),
+                              ),
+                              _PaymentRow(
+                                'Recibido',
+                                emptyLegPaymentAmount(
+                                  availability.paidMinor,
+                                  availability.currency,
+                                ),
+                              ),
+                              _PaymentRow(
+                                'Devuelto',
+                                emptyLegPaymentAmount(
+                                  availability.refundedMinor,
+                                  availability.currency,
+                                ),
+                              ),
+                              _PaymentRow(
+                                'Saldo pendiente',
+                                emptyLegPaymentAmount(
+                                  availability.outstandingMinor,
+                                  availability.currency,
+                                ),
+                              ),
+                              if (availability.expiresAt != null)
+                                _PaymentRow(
+                                  'Vigencia del apartado',
+                                  DateFormat(
+                                    'd MMM y · HH:mm',
+                                    'es_MX',
+                                  ).format(availability.expiresAt!.toLocal()),
+                                ),
+                              if (availability.balanceDueAt != null)
+                                _PaymentRow(
+                                  'Fecha límite del saldo',
+                                  DateFormat('d MMM y · HH:mm', 'es_MX').format(
+                                    availability.balanceDueAt!.toLocal(),
+                                  ),
+                                ),
+                            ],
                           ),
-                          _PaymentRow(
-                            'Saldo pendiente',
-                            emptyLegPaymentAmount(
-                              availability.outstandingMinor,
-                              availability.currency,
+                          const SizedBox(height: 12),
+                          if (!availability.passengersComplete)
+                            const _PaymentNotice(
+                              text:
+                                  'Completa los datos de los pasajeros desde el detalle de la reservación antes de pagar.',
                             ),
-                          ),
-                          if (availability.expiresAt != null)
-                            _PaymentRow(
-                              'Vigencia del apartado',
-                              DateFormat(
-                                'd MMM y · HH:mm',
-                                'es_MX',
-                              ).format(availability.expiresAt!.toLocal()),
-                            ),
-                          if (availability.balanceDueAt != null)
-                            _PaymentRow(
-                              'Fecha límite del saldo',
-                              DateFormat(
-                                'd MMM y · HH:mm',
-                                'es_MX',
-                              ).format(availability.balanceDueAt!.toLocal()),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      if (!availability.passengersComplete)
-                        const _PaymentNotice(
-                          text:
-                              'Completa los datos de los pasajeros desde el detalle de la reservación antes de pagar.',
-                        ),
-                      if (availability.actions.isNotEmpty && active == null)
-                        _PaymentCard(
-                          title: 'Selecciona un pago autorizado',
-                          children: [
-                            for (final entry in availability.actions.entries)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: navy,
-                                    side: BorderSide(color: gold),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 14,
+                          if (availability.actions.isNotEmpty && active == null)
+                            _PaymentCard(
+                              title: 'Selecciona un pago autorizado',
+                              children: [
+                                for (final entry
+                                    in availability.actions.entries)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: palette.textPrimary,
+                                        side: BorderSide(color: palette.accent),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 14,
+                                        ),
+                                      ),
+                                      onPressed:
+                                          state.busy ||
+                                                  !availability
+                                                      .passengersComplete ||
+                                                  !state.paymentsEnabled
+                                              ? null
+                                              : () => state.pay(
+                                                widget.bookingId,
+                                                entry.key,
+                                              ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _purposeLabel(entry.key),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            emptyLegPaymentAmount(
+                                              entry.value.amountMinor,
+                                              availability.currency,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
+                              ],
+                            ),
+                          if (availability.actions.isEmpty && active == null)
+                            _PaymentCard(
+                              title: 'Pago no disponible',
+                              children: [
+                                for (final reason
+                                    in availability.unavailableReasons)
+                                  Text(_reasonLabel(reason)),
+                              ],
+                            ),
+                        ],
+                        if (active != null) ...[
+                          const SizedBox(height: 12),
+                          _PaymentCard(
+                            title: 'Intento pendiente',
+                            children: [
+                              _PaymentRow(
+                                'Tipo',
+                                _purposeLabel(active.purpose),
+                              ),
+                              _PaymentRow(
+                                'Estado',
+                                _statusLabel(active.status),
+                              ),
+                              _PaymentRow(
+                                'Importe solicitado',
+                                emptyLegPaymentAmount(
+                                  active.amountRequestedMinor,
+                                  active.currency,
+                                ),
+                              ),
+                              if (active.amountReceivedMinor > 0)
+                                _PaymentRow(
+                                  'Recibido',
+                                  emptyLegPaymentAmount(
+                                    active.amountReceivedMinor,
+                                    active.amountReceivedCurrency.isEmpty
+                                        ? active.currency
+                                        : active.amountReceivedCurrency,
+                                  ),
+                                ),
+                              if (active.isActive)
+                                FilledButton.tonal(
                                   onPressed:
-                                      state.busy ||
-                                              !availability
-                                                  .passengersComplete ||
-                                              !state.paymentsEnabled
+                                      state.busy
+                                          ? null
+                                          : () => state.reconcile(
+                                            widget.bookingId,
+                                            active.id,
+                                          ),
+                                  child: const Text(
+                                    'Verificar con el servidor',
+                                  ),
+                                ),
+                              if (active.isActive &&
+                                  state.recoverableActiveAttempt &&
+                                  state.paymentsEnabled)
+                                OutlinedButton(
+                                  onPressed:
+                                      state.busy
                                           ? null
                                           : () => state.pay(
                                             widget.bookingId,
-                                            entry.key,
+                                            active.purpose,
                                           ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          _purposeLabel(entry.key),
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
+                                  child: const Text('Continuar este intento'),
+                                ),
+                              if (active.status == 'requires_action' &&
+                                  !state.recoverableActiveAttempt &&
+                                  state.canRecoverPayment)
+                                OutlinedButton(
+                                  onPressed:
+                                      state.busy
+                                          ? null
+                                          : () => state.recoverActiveAttempt(
+                                            widget.bookingId,
                                           ),
-                                        ),
-                                      ),
-                                      Text(
-                                        emptyLegPaymentAmount(
-                                          entry.value.amountMinor,
-                                          availability.currency,
-                                        ),
-                                      ),
-                                    ],
+                                  child: const Text(
+                                    'Recuperar intento de pago',
                                   ),
                                 ),
+                            ],
+                          ),
+                        ],
+                        if (state.confirmedBooking case final booking?) ...[
+                          const SizedBox(height: 12),
+                          _PaymentCard(
+                            title: 'Reservación confirmada',
+                            children: [
+                              Text('Folio · ${booking.folio ?? booking.id}'),
+                              Text('Estado · ${booking.status.label}'),
+                              _PaymentRow(
+                                'Lugares',
+                                booking.quantity.toString(),
                               ),
-                          ],
-                        ),
-                      if (availability.actions.isEmpty && active == null)
+                              _PaymentRow(
+                                'Total',
+                                emptyLegPaymentAmount(
+                                  booking.amounts.total,
+                                  booking.amounts.currency,
+                                ),
+                              ),
+                              if (booking.financial != null)
+                                _PaymentRow(
+                                  'Saldo pendiente',
+                                  emptyLegPaymentAmount(
+                                    booking.financial!.outstandingMinor,
+                                    booking.amounts.currency,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 12),
                         _PaymentCard(
-                          title: 'Pago no disponible',
+                          title: 'Historial de pagos y devoluciones',
                           children: [
-                            for (final reason
-                                in availability.unavailableReasons)
-                              Text(_reasonLabel(reason)),
+                            if (state.history?.payments.isEmpty != false)
+                              const Text(
+                                'No hay intentos financieros registrados.',
+                              ),
+                            for (final payment
+                                in state.history?.payments ?? const [])
+                              _PaymentHistoryRow(payment: payment),
                           ],
                         ),
-                    ],
-                    if (active != null) ...[
-                      const SizedBox(height: 12),
-                      _PaymentCard(
-                        title: 'Intento pendiente',
-                        children: [
-                          _PaymentRow('Tipo', _purposeLabel(active.purpose)),
-                          _PaymentRow('Estado', _statusLabel(active.status)),
-                          _PaymentRow(
-                            'Importe solicitado',
-                            emptyLegPaymentAmount(
-                              active.amountRequestedMinor,
-                              active.currency,
-                            ),
-                          ),
-                          if (active.amountReceivedMinor > 0)
-                            _PaymentRow(
-                              'Recibido',
-                              emptyLegPaymentAmount(
-                                active.amountReceivedMinor,
-                                active.amountReceivedCurrency.isEmpty
-                                    ? active.currency
-                                    : active.amountReceivedCurrency,
-                              ),
-                            ),
-                          if (active.isActive)
-                            FilledButton.tonal(
-                              onPressed:
-                                  state.busy
-                                      ? null
-                                      : () => state.reconcile(
-                                        widget.bookingId,
-                                        active.id,
-                                      ),
-                              child: const Text('Verificar con el servidor'),
-                            ),
-                          if (active.isActive &&
-                              state.recoverableActiveAttempt &&
-                              state.paymentsEnabled)
-                            OutlinedButton(
-                              onPressed:
-                                  state.busy
-                                      ? null
-                                      : () => state.pay(
-                                        widget.bookingId,
-                                        active.purpose,
-                                      ),
-                              child: const Text('Continuar este intento'),
-                            ),
-                          if (active.status == 'requires_action' &&
-                              !state.recoverableActiveAttempt &&
-                              state.canRecoverPayment)
-                            OutlinedButton(
-                              onPressed: state.busy
-                                  ? null
-                                  : () => state.recoverActiveAttempt(widget.bookingId),
-                              child: const Text('Recuperar intento de pago'),
-                            ),
-                        ],
-                      ),
-                    ],
-                    if (state.confirmedBooking case final booking?) ...[
-                      const SizedBox(height: 12),
-                      _PaymentCard(
-                        title: 'Reservación confirmada',
-                        children: [
-                          Text('Folio · ${booking.folio ?? booking.id}'),
-                          Text('Estado · ${booking.status.label}'),
-                          _PaymentRow('Lugares', booking.quantity.toString()),
-                          _PaymentRow(
-                            'Total',
-                            emptyLegPaymentAmount(
-                              booking.amounts.total,
-                              booking.amounts.currency,
-                            ),
-                          ),
-                          if (booking.financial != null)
-                            _PaymentRow(
-                              'Saldo pendiente',
-                              emptyLegPaymentAmount(
-                                booking.financial!.outstandingMinor,
-                                booking.amounts.currency,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    _PaymentCard(
-                      title: 'Historial de pagos y devoluciones',
-                      children: [
-                        if (state.history?.payments.isEmpty != false)
-                          const Text(
-                            'No hay intentos financieros registrados.',
-                          ),
-                        for (final payment
-                            in state.history?.payments ?? const [])
-                          _PaymentHistoryRow(payment: payment),
                       ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+        ),
+      ),
     );
   }
 }
@@ -373,20 +421,15 @@ class _PaymentCard extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Card(
-    color: Colors.white,
+  Widget build(BuildContext context) => EmptyLegPanel(
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
-            style: const TextStyle(
-              color: Color(0xFF102A43),
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
-            ),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
           ),
           const SizedBox(height: 10),
           ...children,
@@ -426,14 +469,24 @@ class _PaymentNotice extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Card(
-    color: const Color(0xFFF4F7FA),
+  Widget build(BuildContext context) => EmptyLegPanel(
+    padding: const EdgeInsets.all(14),
     child: Padding(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(text),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                color: context.clientPalette.accent,
+              ),
+              const SizedBox(width: 9),
+              Expanded(child: Text(text)),
+            ],
+          ),
           if (onRetry != null)
             TextButton(
               onPressed: onRetry,

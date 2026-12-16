@@ -122,53 +122,90 @@ class _BookingOfferState extends State<_BookingOffer> {
             : (total * BigInt.from(percent) + BigInt.from(50)) ~/
                 BigInt.from(100);
 
-    return _Panel(
+    return EmptyLegPanel(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Apartar lugares', style: _title),
-          Text(
-            capacity == 0
-                ? 'Agotado · 0 lugares disponibles'
-                : 'Lugares disponibles · $capacity',
+          Row(
+            children: [
+              const Expanded(child: Text('Apartar lugares', style: _title)),
+              EmptyLegStatusBadge(
+                label: capacity == 0 ? 'Agotado' : '$capacity disponibles',
+                positive: capacity > 0 && inventory.canBook,
+              ),
+            ],
           ),
           if (capacity > 0 && !inventory.canBook)
-            const Text('Apartados no disponibles para este vuelo.'),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Apartados no disponibles para este vuelo.',
+                style: TextStyle(color: context.clientPalette.textSecondary),
+              ),
+            ),
           if (inventory.canBook && capacity > 0 && pending == null) ...[
+            const SizedBox(height: 9),
             Row(
               children: [
-                IconButton(
+                Text(
+                  'Cantidad',
+                  style: TextStyle(color: context.clientPalette.textSecondary),
+                ),
+                const Spacer(),
+                IconButton.filledTonal(
                   tooltip: 'Quitar lugar',
                   onPressed:
                       busy || count <= 1
                           ? null
                           : () => setState(() => _quantity = count - 1),
-                  icon: const Icon(Icons.remove),
+                  icon: const Icon(Icons.remove_rounded),
+                  visualDensity: VisualDensity.compact,
                 ),
-                Text('$count lugares'),
-                IconButton(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                IconButton.filledTonal(
                   tooltip: 'Agregar lugar',
                   onPressed:
                       busy || count >= capacity
                           ? null
                           : () => setState(() => _quantity = count + 1),
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(Icons.add_rounded),
+                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),
-            _Fact(
-              'Total estimado',
-              emptyLegMoney(
-                total?.isValidInt == true ? total!.toInt() : null,
-                publication.currency,
-              ),
-            ),
-            _Fact(
-              'Anticipo estimado',
-              emptyLegMoney(
-                deposit?.isValidInt == true ? deposit!.toInt() : null,
-                publication.currency,
-              ),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Expanded(
+                  child: _Fact(
+                    'Total estimado',
+                    emptyLegMoney(
+                      total?.isValidInt == true ? total!.toInt() : null,
+                      publication.currency,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _Fact(
+                    'Anticipo estimado',
+                    emptyLegMoney(
+                      deposit?.isValidInt == true ? deposit!.toInt() : null,
+                      publication.currency,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           if (_localError ?? bookings.createError case final String message)
@@ -183,19 +220,23 @@ class _BookingOfferState extends State<_BookingOffer> {
               child: const Text('Recuperar en Mis apartados'),
             )
           else
-            FilledButton(
-              onPressed:
-                  busy ||
-                          bookings.journalUnavailable ||
-                          (!recovery && (!inventory.canBook || capacity < 1))
-                      ? null
-                      : () => _reserve(bookings),
-              child: Text(
-                busy
-                    ? 'Consultando…'
-                    : recovery
-                    ? 'Recuperar solicitud'
-                    : 'Apartar lugares',
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed:
+                    busy ||
+                            bookings.journalUnavailable ||
+                            (!recovery && (!inventory.canBook || capacity < 1))
+                        ? null
+                        : () => _reserve(bookings),
+                label: Text(
+                  busy
+                      ? 'Consultando…'
+                      : recovery
+                      ? 'Recuperar solicitud'
+                      : 'Apartar lugares',
+                ),
+                icon: const Icon(Icons.lock_clock_rounded),
               ),
             ),
         ],
@@ -257,7 +298,7 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
     final valid =
         context.select<AuthProvider, String?>(_clientId) == widget.account;
     return _Shell(
-      title: 'Mis apartados Empty Legs',
+      title: 'Mis reservaciones',
       action:
           valid
               ? IconButton(
@@ -277,12 +318,28 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
                   padding: const EdgeInsets.all(16),
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
+                    const EmptyLegEyebrow('Tu cuenta · Empty Legs'),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Mis reservaciones',
+                      style: TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     if (state.pending != null)
                       _Panel(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Solicitud pendiente', style: _title),
+                            const Row(
+                              children: [
+                                Icon(Icons.sync_rounded),
+                                SizedBox(width: 8),
+                                Text('Solicitud pendiente', style: _title),
+                              ],
+                            ),
                             if (state.createError case final String message)
                               Text(message),
                             if (state.keyConflict)
@@ -306,10 +363,7 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
                           ],
                         ),
                       ),
-                    if (state.loadingHistory)
-                      const LinearProgressIndicator(
-                        semanticsLabel: 'Cargando apartados',
-                      ),
+                    if (state.loadingHistory) const EmptyLegSkeleton(),
                     if (state.historyError case final String error)
                       _Message(text: error, onRetry: state.loadHistory),
                     if (!state.loadingHistory &&
@@ -325,10 +379,52 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(_bookingRoute(entry), style: _title),
-                              Text(entry.status.label),
-                              if (entry.folio != null)
-                                Text('Folio · ${entry.folio}'),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: const EmptyLegEyebrow('Empty Leg'),
+                                  ),
+                                  EmptyLegStatusBadge(
+                                    label: entry.status.label,
+                                    positive:
+                                        entry.status ==
+                                            EmptyLegBookingStatus.held ||
+                                        entry.status ==
+                                            EmptyLegBookingStatus.confirmed ||
+                                        entry.status ==
+                                            EmptyLegBookingStatus.completed,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              EmptyLegRouteBanner(
+                                compact: true,
+                                originCode:
+                                    entry.leg?.origin?.icao ??
+                                    entry.leg?.origin?.iata ??
+                                    '—',
+                                originCity:
+                                    entry.leg?.origin?.city ??
+                                    entry.leg?.origin?.name ??
+                                    'Ciudad no disponible',
+                                destinationCode:
+                                    entry.leg?.destination?.icao ??
+                                    entry.leg?.destination?.iata ??
+                                    '—',
+                                destinationCity:
+                                    entry.leg?.destination?.city ??
+                                    entry.leg?.destination?.name ??
+                                    'Ciudad no disponible',
+                              ),
+                              if (entry.folio != null) ...[
+                                const SizedBox(height: 9),
+                                Text(
+                                  'Folio · ${entry.folio}',
+                                  style: TextStyle(
+                                    color: context.clientPalette.textSecondary,
+                                  ),
+                                ),
+                              ],
                               Text(
                                 emptyLegDate(
                                   entry.leg?.departure,
@@ -337,13 +433,27 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
                               ),
                               Text(
                                 '${entry.quantity} lugares · ${emptyLegMoney(entry.amounts.total, entry.amounts.currency)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
-                              Text(
-                                'Vence · ${emptyLegDate(entry.expiresAt, entry.leg?.origin?.timezone)}',
-                              ),
-                              TextButton(
-                                onPressed: () => _open(entry.id),
-                                child: const Text('Ver apartado'),
+                              if (entry.status == EmptyLegBookingStatus.held)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: _InfoPill(
+                                    icon: Icons.timer_outlined,
+                                    label:
+                                        'Vence · ${emptyLegDate(entry.expiresAt, entry.leg?.origin?.timezone)}',
+                                  ),
+                                ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _open(entry.id),
+                                  icon: const Icon(Icons.open_in_new_rounded),
+                                  label: const Text('Ver reservación'),
+                                ),
                               ),
                             ],
                           ),
@@ -367,9 +477,6 @@ class _BookingHistoryScreenState extends State<_BookingHistoryScreen> {
     );
   }
 }
-
-String _bookingRoute(EmptyLegBooking booking) =>
-    '${_airport(booking.leg?.origin)} → ${_airport(booking.leg?.destination)}';
 
 class _BookingScreen extends StatefulWidget {
   const _BookingScreen({
@@ -524,9 +631,51 @@ class _BookingScreenState extends State<_BookingScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(_bookingRoute(booking), style: _title),
-                          Text(booking.status.label),
-                          Text('Apartado #${booking.id}'),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: EmptyLegEyebrow(
+                                  'Reservación Empty Legs',
+                                ),
+                              ),
+                              EmptyLegStatusBadge(
+                                label: booking.status.label,
+                                positive:
+                                    booking.status ==
+                                        EmptyLegBookingStatus.held ||
+                                    booking.status ==
+                                        EmptyLegBookingStatus.confirmed ||
+                                    booking.status ==
+                                        EmptyLegBookingStatus.completed,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          EmptyLegRouteBanner(
+                            originCode:
+                                booking.leg?.origin?.icao ??
+                                booking.leg?.origin?.iata ??
+                                '—',
+                            originCity:
+                                booking.leg?.origin?.city ??
+                                booking.leg?.origin?.name ??
+                                'Ciudad no disponible',
+                            destinationCode:
+                                booking.leg?.destination?.icao ??
+                                booking.leg?.destination?.iata ??
+                                '—',
+                            destinationCity:
+                                booking.leg?.destination?.city ??
+                                booking.leg?.destination?.name ??
+                                'Ciudad no disponible',
+                          ),
+                          const SizedBox(height: 9),
+                          Text(
+                            'Apartado #${booking.id}',
+                            style: TextStyle(
+                              color: context.clientPalette.textSecondary,
+                            ),
+                          ),
                           if (booking.folio != null)
                             Text('Folio · ${booking.folio}'),
                           if (booking.leg?.aircraft?.model
@@ -554,14 +703,64 @@ class _BookingScreenState extends State<_BookingScreen>
                             ),
                           ),
                           if (booking.status == EmptyLegBookingStatus.held) ...[
-                            _Fact(
-                              'Tiempo restante',
-                              _remainingLabel(state.remaining),
+                            Container(
+                              margin: const EdgeInsets.only(top: 14),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: context.clientPalette.accent.withValues(
+                                  alpha: .12,
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: context.clientPalette.accent
+                                      .withValues(alpha: .4),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.timer_outlined,
+                                    color: context.clientPalette.accent,
+                                  ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'APARTADO TEMPORAL',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 1.1,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          _remainingLabel(state.remaining),
+                                          style: TextStyle(
+                                            color: context.clientPalette.accent,
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            Text(
-                              state.remaining == Duration.zero
-                                  ? 'Se alcanzó el plazo del apartado. Consulta su estado actualizado.'
-                                  : 'Apartado temporal. Tu reservación aún no está confirmada.',
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                state.remaining == Duration.zero
+                                    ? 'Se alcanzó el plazo del apartado. Consulta su estado actualizado.'
+                                    : 'Apartado temporal. Tu reservación aún no está confirmada.',
+                                style: TextStyle(
+                                  color: context.clientPalette.textSecondary,
+                                ),
+                              ),
                             ),
                           ],
                         ],
@@ -608,28 +807,39 @@ class _BookingScreenState extends State<_BookingScreen>
                                   ),
                                 ),
                             ],
-                            FilledButton.tonal(
-                              onPressed:
-                                  state.writing || state.loadingDetail
-                                      ? null
-                                      : () async {
-                                        await Navigator.of(context).push<void>(
-                                          MaterialPageRoute(
-                                            settings: const RouteSettings(
-                                              name: '/cliente/empty-legs/pago',
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.tonalIcon(
+                                onPressed:
+                                    state.writing || state.loadingDetail
+                                        ? null
+                                        : () async {
+                                          await Navigator.of(
+                                            context,
+                                          ).push<void>(
+                                            MaterialPageRoute(
+                                              settings: const RouteSettings(
+                                                name:
+                                                    '/cliente/empty-legs/pago',
+                                              ),
+                                              builder:
+                                                  (_) => EmptyLegPaymentScreen(
+                                                    bookingId: widget.id,
+                                                    account: widget.account,
+                                                  ),
                                             ),
-                                            builder:
-                                                (_) => EmptyLegPaymentScreen(
-                                                  bookingId: widget.id,
-                                                  account: widget.account,
-                                                ),
-                                          ),
-                                        );
-                                        if (_valid) {
-                                          await state.refreshDetail(widget.id);
-                                        }
-                                      },
-                              child: const Text('Ver pagos o continuar'),
+                                          );
+                                          if (_valid) {
+                                            await state.refreshDetail(
+                                              widget.id,
+                                            );
+                                          }
+                                        },
+                                icon: const Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                ),
+                                label: const Text('Ver pagos o continuar'),
+                              ),
                             ),
                           ],
                         ),
@@ -645,12 +855,41 @@ class _BookingScreenState extends State<_BookingScreen>
                             'Pasajeros · ${booking.passengers.length} de ${booking.quantity}',
                             style: _title,
                           ),
+                          const SizedBox(height: 8),
                           for (final passenger in booking.passengers)
-                            Text(passenger.fullName),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 7),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 16,
+                                    backgroundColor:
+                                        context.clientPalette.surfaceSoft,
+                                    child: Text(
+                                      '${passenger.position}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      passenger.fullName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           if (state.allows('replace_passengers', widget.id))
-                            TextButton(
+                            OutlinedButton.icon(
                               onPressed: () => _editPassengers(booking),
-                              child: const Text('Editar pasajeros'),
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Editar pasajeros'),
                             ),
                           if (state.allows('cancel', widget.id))
                             OutlinedButton(
@@ -695,8 +934,20 @@ class _RescheduleProposals extends StatelessWidget {
           const Text('Propuestas de reprogramación', style: _title),
           for (final proposal in state.proposals) ...[
             const Divider(),
-            Text('Propuesta · ${proposal.uuid}'),
-            Text('Estado · ${proposal.status.name}'),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Propuesta · ${proposal.uuid}',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                EmptyLegStatusBadge(
+                  label: proposal.status.name,
+                  positive: proposal.canDecide,
+                ),
+              ],
+            ),
             _Fact(
               'Horario original',
               '${emptyLegDate(proposal.originalDepartureAt, departureZone)} – ${emptyLegDate(proposal.originalArrivalAt, arrivalZone)}',
@@ -713,8 +964,12 @@ class _RescheduleProposals extends StatelessWidget {
               ),
             _Fact('Motivo', proposal.reason),
             if (proposal.canDecide) ...[
-              const Text(
-                'Aceptar esta propuesta registra tu decisión. El horario de tu vuelo no cambiará hasta que la reprogramación sea aprobada y aplicada.',
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  'Aceptar registra tu decisión. El itinerario no cambia hasta que la reprogramación sea aprobada y aplicada.',
+                  style: TextStyle(color: context.clientPalette.textSecondary),
+                ),
               ),
               Wrap(
                 children: [
@@ -910,30 +1165,89 @@ class _PassengersScreenState extends State<_PassengersScreen> {
               : Form(
                 key: _form,
                 child: ListView(
-                  padding: const EdgeInsets.all(16),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    16,
+                    16,
+                    20 + MediaQuery.viewInsetsOf(context).bottom,
+                  ),
                   children: [
-                    const Text(
-                      'Agrega el nombre completo de cada pasajero. Puedes guardar una lista incompleta.',
+                    const EmptyLegEyebrow('Datos de viaje'),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Pasajeros · ${widget.quantity}',
+                      style: const TextStyle(
+                        fontSize: 23,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Escribe el nombre completo de cada pasajero. Puedes guardar una lista incompleta.',
+                      style: TextStyle(
+                        color: context.clientPalette.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     for (var index = 0; index < _names.length; index++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: TextFormField(
-                          controller: _names[index],
-                          enabled: editable,
-                          maxLength: 160,
-                          textCapitalization: TextCapitalization.words,
-                          decoration: InputDecoration(
-                            labelText:
-                                'Nombre completo · Pasajero ${index + 1}',
-                            border: const OutlineInputBorder(),
+                        child: EmptyLegPanel(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 16,
+                                    backgroundColor:
+                                        context.clientPalette.surfaceSoft,
+                                    child: Text(
+                                      '${index + 1}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      'Pasajero ${index + 1}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  if (_names[index].text.trim().isNotEmpty)
+                                    EmptyLegStatusBadge(label: 'Completo'),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _names[index],
+                                enabled: editable,
+                                maxLength: 160,
+                                textCapitalization: TextCapitalization.words,
+                                decoration: InputDecoration(
+                                  labelText: 'Nombre completo',
+                                  prefixIcon: const Icon(
+                                    Icons.person_outline_rounded,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(15),
+                                  ),
+                                ),
+                                validator:
+                                    (value) =>
+                                        (value ?? '').trim().runes.length > 160
+                                            ? 'Máximo 160 caracteres.'
+                                            : null,
+                              ),
+                            ],
                           ),
-                          validator:
-                              (value) =>
-                                  (value ?? '').trim().runes.length > 160
-                                      ? 'Máximo 160 caracteres.'
-                                      : null,
                         ),
                       ),
                     if (state.mutationError case final String message)
@@ -942,15 +1256,26 @@ class _PassengersScreenState extends State<_PassengersScreen> {
                       const Text(
                         'Este apartado ya no permite editar pasajeros.',
                       ),
-                    FilledButton(
-                      onPressed:
-                          editable ? () => _save(state, complete: true) : null,
-                      child: const Text('Guardar y ver resumen'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed:
+                            editable
+                                ? () => _save(state, complete: true)
+                                : null,
+                        icon: const Icon(Icons.check_circle_outline_rounded),
+                        label: const Text('Guardar y ver resumen'),
+                      ),
                     ),
-                    TextButton(
-                      onPressed:
-                          editable ? () => _save(state, complete: false) : null,
-                      child: const Text('Guardar lista parcial'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton(
+                        onPressed:
+                            editable
+                                ? () => _save(state, complete: false)
+                                : null,
+                        child: const Text('Guardar lista parcial'),
+                      ),
                     ),
                   ],
                 ),

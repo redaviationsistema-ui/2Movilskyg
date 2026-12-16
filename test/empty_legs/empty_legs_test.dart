@@ -267,6 +267,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Asientos ofrecidos · 3'), findsOneWidget);
     expect(find.text('2,450.00 MXN por asiento'), findsOneWidget);
+    await tester.ensureVisible(find.text('Ver vuelo'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Ver vuelo'));
     await tester.pumpAndSettle();
     expect(find.text('Este vuelo ya no está disponible.'), findsOneWidget);
