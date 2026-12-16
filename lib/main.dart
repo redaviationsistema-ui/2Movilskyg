@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_theme.dart';
+import 'core/auth/notification_open_policy.dart';
 import 'core/replay_guard.dart';
 import 'providers/proveedor_autenticacion.dart';
 import 'providers/proveedor_reservaciones.dart';
@@ -138,8 +139,12 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
     final data = _pendingPushOpen;
     final auth = _observedAuth;
     if (data == null || auth == null || auth.isBootstrapping) return;
+    if (!auth.isAuthenticated) return;
     _pendingPushOpen = null;
-    if (auth.isAuthenticated && auth.role == AppUserRole.client) {
+    if (canOpenClientNotification(
+      isAuthenticated: auth.isAuthenticated,
+      isClient: auth.role == AppUserRole.client,
+    )) {
       unawaited(_handlePushOpen(data));
     }
   }
@@ -164,11 +169,19 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
     final context = _navigatorKey.currentContext;
     if (!mounted || context == null || id == null || id < 1) return;
     final auth = context.read<AuthProvider>();
-    if (auth.isBootstrapping) {
+    if (shouldWaitForNotificationAuthentication(
+      isBootstrapping: auth.isBootstrapping,
+      isAuthenticated: auth.isAuthenticated,
+    )) {
       _pendingPushOpen = Map<String, dynamic>.from(data);
       return;
     }
-    if (!auth.isAuthenticated || auth.role != AppUserRole.client) return;
+    if (!canOpenClientNotification(
+      isAuthenticated: auth.isAuthenticated,
+      isClient: auth.role == AppUserRole.client,
+    )) {
+      return;
+    }
     await openEmptyLegBooking(context, id);
   }
 

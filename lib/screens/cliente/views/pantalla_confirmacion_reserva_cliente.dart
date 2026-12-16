@@ -325,7 +325,7 @@ class _ConfirmationHero extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Image.asset('assets/login/image.png', fit: BoxFit.cover),
+            Image.asset('assets/login/image.jpg', fit: BoxFit.cover),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(

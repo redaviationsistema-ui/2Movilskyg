@@ -984,7 +984,7 @@ class _FlightSearchHero extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Image.asset(
-                'assets/home/HomeCel.png',
+                'assets/home/HomeCel.jpg',
                 fit: BoxFit.cover,
                 errorBuilder:
                     (_, __, ___) => DecoratedBox(

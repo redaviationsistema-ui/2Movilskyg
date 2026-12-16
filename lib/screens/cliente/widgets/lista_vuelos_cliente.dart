@@ -3240,7 +3240,7 @@ class _PremiumJetImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget fallback() => Image.asset(
-      'assets/login/image.png',
+      'assets/login/image.jpg',
       fit: BoxFit.cover,
       alignment: Alignment.center,
       filterQuality: FilterQuality.high,

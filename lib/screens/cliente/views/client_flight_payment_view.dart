@@ -333,7 +333,7 @@ class _PremiumPaymentHero extends StatelessWidget {
               bottom: 0,
               width: 160,
               child: Image.asset(
-                'assets/login/image.png',
+                'assets/login/image.jpg',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
               ),

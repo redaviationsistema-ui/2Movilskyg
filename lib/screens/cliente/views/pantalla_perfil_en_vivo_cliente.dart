@@ -609,7 +609,7 @@ class _ProfileHero extends StatelessWidget {
               colors: [Color(0xFF101C2D), Color(0xFF162A45)],
             ),
             image: const DecorationImage(
-              image: AssetImage('assets/login/image.png'),
+              image: AssetImage('assets/login/image.jpg'),
               fit: BoxFit.cover,
               alignment: Alignment(.45, .1),
               opacity: .26,
@@ -1218,7 +1218,7 @@ class _MembershipCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           image: const DecorationImage(
-            image: AssetImage('assets/profile_membership_cabin.png'),
+            image: AssetImage('assets/profile_membership_cabin.jpg'),
             fit: BoxFit.cover,
             opacity: .42,
           ),

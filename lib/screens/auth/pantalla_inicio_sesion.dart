@@ -96,7 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
             fit: StackFit.expand,
             children: [
               Image.asset(
-                'assets/login/image_portrait.png',
+                'assets/login/image_portrait.jpg',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
                 filterQuality: FilterQuality.high,

@@ -65,10 +65,15 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   assets:
-    - assets/
-    - assets/home/HomeCel.png
-    - assets/login/image.png
-    - assets/login/image_portrait.png
+    - assets/LOGOINTERNO.png
+    - assets/Logo.png
+    - assets/MARGEN/image.png
+    - assets/app_icon.png
+    - assets/contract_margin.png
+    - assets/home/HomeCel.jpg
+    - assets/login/image.jpg
+    - assets/login/image_portrait.jpg
+    - assets/profile_membership_cabin.jpg
 
 flutter_launcher_icons:
   android: true

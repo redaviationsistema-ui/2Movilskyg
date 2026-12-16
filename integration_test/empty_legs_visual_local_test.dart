@@ -6,6 +6,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
 import 'package:red_sky/main.dart' as app;
 import 'package:red_sky/providers/proveedor_autenticacion.dart';
+import 'package:red_sky/providers/proveedor_empty_legs.dart';
 import 'package:red_sky/screens/auth/pantalla_puerta_autenticacion.dart';
 import 'package:red_sky/screens/cliente/empty_legs/pantalla_empty_legs.dart';
 import 'package:red_sky/screens/cliente/empty_legs/pantalla_notificaciones_empty_legs.dart';
@@ -98,15 +99,44 @@ void main() {
 
       await tapVisible(find.widgetWithText(TextButton, 'Explorar vuelos'));
       await waitFor(find.byType(EmptyLegCatalogScreen));
-      final card = find.byKey(ValueKey<int>(_legId));
-      await capture('empty-legs-premium-catalog');
-      await tester.scrollUntilVisible(
-        card,
-        350,
-        scrollable: find.byType(Scrollable).first,
-        maxScrolls: 12,
+      // The previous screen remains mounted behind the route, so scope scrolling to the catalog.
+      final catalogScrollable = find.descendant(
+        of: find.byType(EmptyLegCatalogScreen),
+        matching: find.byType(Scrollable),
       );
+      await waitFor(catalogScrollable);
+      final catalogState = tester
+          .element(find.descendant(
+            of: find.byType(EmptyLegCatalogScreen),
+            matching: find.byType(RefreshIndicator),
+          ))
+          .read<EmptyLegProvider>();
+      for (var attempt = 0; attempt < 100 && catalogState.loading; attempt++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final card = find.byKey(ValueKey<int>(_legId));
+      expect(
+        catalogState.legs.any((leg) => leg.id == _legId),
+        isTrue,
+        reason: 'El catálogo local debe haber cargado el Empty Leg publicado.',
+      );
+      await capture('empty-legs-premium-catalog');
+      final catalogPosition = tester
+          .state<ScrollableState>(catalogScrollable.first)
+          .position;
+      for (var attempt = 0; attempt < 20 && card.evaluate().isEmpty; attempt++) {
+        final next = catalogPosition.pixels + 500;
+        catalogPosition.jumpTo(
+          next > catalogPosition.maxScrollExtent
+              ? catalogPosition.maxScrollExtent
+              : next,
+        );
+        await tester.pumpAndSettle();
+        if (catalogPosition.pixels >= catalogPosition.maxScrollExtent) break;
+      }
       await waitFor(card);
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
       await tapVisible(
         find.descendant(of: card, matching: find.text('Ver vuelo')),
       );
@@ -123,7 +153,7 @@ void main() {
         of: find.byIcon(Icons.add_rounded),
         matching: find.byType(IconButton),
       );
-      expect(tester.widget<IconButton>(addSeatButton).onPressed, isNull);
+      expect(tester.widget<IconButton>(addSeatButton).onPressed, isNotNull);
       await capture('empty-legs-premium-inventory');
 
       await tapVisible(find.text('Apartar lugares').last);

@@ -304,7 +304,7 @@ class _BrandBanner extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Image.asset(
-                'assets/login/image.png',
+                'assets/login/image.jpg',
                 fit: BoxFit.cover,
                 alignment: Alignment.centerRight,
               ),

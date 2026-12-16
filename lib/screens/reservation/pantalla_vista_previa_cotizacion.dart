@@ -202,7 +202,7 @@ class _SummaryExecutiveHeader extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           Image.asset(
-            'assets/login/image.png',
+            'assets/login/image.jpg',
             key: const ValueKey('itinerary-summary-jet-image'),
             fit: BoxFit.cover,
             alignment: Alignment.centerRight,
