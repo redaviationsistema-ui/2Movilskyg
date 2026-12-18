@@ -1,5 +1,23 @@
 part of 'pantalla_empty_legs.dart';
 
+String _financialStatusLabel(String status) => switch (status) {
+  'unpaid' => 'Pendiente de pago',
+  'partial' || 'partially_paid' => 'Pago parcial',
+  'paid' || 'settled' => 'Liquidado',
+  'refunded' => 'Reembolsado',
+  'refund_pending' => 'Reembolso en proceso',
+  'review_required' => 'Pendiente de revisión',
+  _ => 'Estado actualizado',
+};
+
+String _rescheduleStatusLabel(EmptyLegRescheduleStatus status) =>
+    switch (status) {
+      EmptyLegRescheduleStatus.proposed => 'Pendiente',
+      EmptyLegRescheduleStatus.accepted => 'Aceptado',
+      EmptyLegRescheduleStatus.rejected => 'Rechazado',
+      EmptyLegRescheduleStatus.unknown => 'Estado actualizado',
+    };
+
 Future<void> _openBooking(
   BuildContext context,
   int id, {
@@ -783,7 +801,9 @@ class _BookingScreenState extends State<_BookingScreen>
                           children: [
                             const Text('Pagos y saldo', style: _title),
                             if (booking.financial case final financial?) ...[
-                              Text('Estado financiero · ${financial.status}'),
+                              Text(
+                                'Estado financiero · ${_financialStatusLabel(financial.status)}',
+                              ),
                               _Fact(
                                 'Recibido',
                                 emptyLegPaymentAmount(
@@ -943,7 +963,7 @@ class _RescheduleProposals extends StatelessWidget {
                   ),
                 ),
                 EmptyLegStatusBadge(
-                  label: proposal.status.name,
+                  label: _rescheduleStatusLabel(proposal.status),
                   positive: proposal.canDecide,
                 ),
               ],

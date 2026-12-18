@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../providers/proveedor_notificaciones_empty_legs.dart';
 import '../../../models/empty_legs/empty_leg_notification.dart';
+import '../../../models/empty_legs/empty_leg_notification_labels.dart';
 import '../tema_cliente.dart';
 import 'empty_leg_components.dart';
 import 'pantalla_empty_legs.dart';
@@ -17,30 +18,6 @@ class EmptyLegNotificationsScreen extends StatefulWidget {
 
 class _EmptyLegNotificationsScreenState
     extends State<EmptyLegNotificationsScreen> {
-  static const _types = <String>[
-    'empty_legs.publication.published',
-    'empty_legs.publication.paused',
-    'empty_legs.publication.resumed',
-    'empty_legs.publication.cancelled',
-    'empty_legs.booking.held',
-    'empty_legs.booking.expiry_reminder',
-    'empty_legs.booking.expired',
-    'empty_legs.booking.cancelled',
-    'empty_legs.booking.passengers_updated',
-    'empty_legs.payment.verified',
-    'empty_legs.booking.confirmed',
-    'empty_legs.booking.balance_reminder',
-    'empty_legs.booking.balance_settled',
-    'empty_legs.refund.requested',
-    'empty_legs.refund.completed',
-    'empty_legs.refund.review_required',
-    'empty_legs.financial.exception',
-    'empty_legs.reschedule.proposed',
-    'empty_legs.reschedule.accepted',
-    'empty_legs.reschedule.rejected',
-    'empty_legs.flight.reminder',
-    'empty_legs.flight.completed',
-  ];
   @override
   void initState() {
     super.initState();
@@ -97,19 +74,28 @@ class _EmptyLegNotificationsScreenState
                     .read<EmptyLegNotificationProvider>()
                     .setTypeFilter(value),
             itemBuilder:
-                (_) => [
+                (_) => <PopupMenuEntry<String?>>[
                   const PopupMenuItem<String?>(
                     value: null,
-                    child: Text('Todos los eventos'),
+                    child: Text('Todas las notificaciones'),
                   ),
-                  for (final type in _types)
+                  for (final group in emptyLegNotificationGroups) ...[
                     PopupMenuItem<String?>(
-                      value: type,
+                      enabled: false,
                       child: Text(
-                        type.replaceFirst('empty_legs.', ''),
-                        overflow: TextOverflow.ellipsis,
+                        group.title,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
+                    for (final event in group.events)
+                      PopupMenuItem<String?>(
+                        value: event.type,
+                        child: Text(
+                          event.title,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
                 ],
             icon: const Icon(Icons.filter_list),
           ),
@@ -173,8 +159,8 @@ class _EmptyLegNotificationsScreenState
                             const SizedBox(height: 7),
                             Text(
                               state.unreadCount == null
-                                  ? 'No leídas · —'
-                                  : 'No leídas · ${state.unreadCount}',
+                                  ? 'Sin leer · —'
+                                  : 'Sin leer · ${state.unreadCount}',
                               style: TextStyle(color: palette.textSecondary),
                             ),
                             if (state.error != null) ...[
@@ -214,12 +200,12 @@ class _EmptyLegNotificationsScreenState
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Todo está al día',
+                                'Estás al día',
                                 style: TextStyle(fontWeight: FontWeight.w900),
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'No tienes notificaciones Empty Legs.',
+                                'No tienes notificaciones nuevas.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: palette.textSecondary),
                               ),
@@ -292,9 +278,7 @@ class _EmptyLegNotificationsScreenState
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      item.title.isEmpty
-                                          ? 'Actualización Empty Legs'
-                                          : item.title,
+                                      emptyLegNotificationLabel(item.type),
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(

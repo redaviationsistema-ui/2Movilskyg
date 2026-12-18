@@ -395,9 +395,19 @@ String _statusLabel(String status) => switch (status) {
   'requires_action' => 'Requiere autenticación o acción',
   'processing' => 'En procesamiento',
   'succeeded' => 'Recibido por Stripe',
-  'failed' => 'Fallido',
+  'failed' => 'No completado',
   'cancelled' => 'Cancelado',
   _ => 'En revisión',
+};
+
+String _refundStatusLabel(String status) => switch (status) {
+  'pending' || 'requested' => 'Pendiente',
+  'processing' => 'En proceso',
+  'succeeded' || 'completed' => 'Completado',
+  'failed' => 'No completado',
+  'cancelled' || 'canceled' => 'Cancelado',
+  'review_required' => 'Pendiente de revisión',
+  _ => 'Estado actualizado',
 };
 
 String _reasonLabel(String reason) => switch (reason) {
@@ -517,7 +527,7 @@ class _PaymentHistoryRow extends StatelessWidget {
         ),
         for (final refund in payment.refunds)
           Text(
-            'Devolución · ${refund.status} · ${emptyLegPaymentAmount(refund.amountMinor, refund.currency)}',
+            'Reembolso · ${_refundStatusLabel(refund.status)} · ${emptyLegPaymentAmount(refund.amountMinor, refund.currency)}',
           ),
       ],
     ),

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:red_sky/core/cliente_api.dart';
 import 'package:red_sky/models/empty_legs/empty_leg_notification.dart';
+import 'package:red_sky/models/empty_legs/empty_leg_notification_labels.dart';
 import 'package:red_sky/models/empty_legs/empty_leg_reschedule_proposal.dart';
 import 'package:red_sky/services/servicio_notificaciones_empty_legs.dart';
 import 'package:red_sky/services/servicio_reservas_empty_legs.dart';
@@ -15,6 +16,21 @@ http.Response jsonResponse(Object body) => http.Response(
 );
 
 void main() {
+  test('muestra etiquetas en español sin alterar los códigos de eventos', () {
+    expect(
+      emptyLegNotificationLabel('empty_legs.booking.held'),
+      'Nuevo apartado',
+    );
+    expect(
+      emptyLegNotificationLabel('empty_legs.reschedule.proposed'),
+      'Cambio de horario propuesto',
+    );
+    expect(
+      emptyLegNotificationLabel('empty_legs.future.internal_code'),
+      'Actualización del vuelo',
+    );
+  });
+
   test(
     'parses only authorized Empty Legs domain and safe logical destinations',
     () {

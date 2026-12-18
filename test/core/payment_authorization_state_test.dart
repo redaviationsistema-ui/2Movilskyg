@@ -16,7 +16,7 @@ void main() {
     expect(state.aircraftAvailable, isTrue);
   });
 
-  test('contract signed is not equivalent to DocuSign completed', () {
+  test('local readiness and contract status cannot authorize payment', () {
     final state = PaymentAuthorizationState.fromBackend({
       'request_ready': true,
       'reservation_ready': true,
@@ -26,7 +26,16 @@ void main() {
     });
 
     expect(state.isAuthorized, isFalse);
-    expect(state.message, contains('completed'));
+    expect(state.message, contains('no autoriza'));
+  });
+
+  test('authorization fails closed when backend omits can_pay', () {
+    final state = PaymentAuthorizationState.fromBackend({
+      'authorized': true,
+      'blocking_reasons': const [],
+      'contract': {'docusign_status': 'completed'},
+    });
+    expect(state.isAuthorized, isFalse);
   });
 
   test('aircraft unavailable fails closed with explicit signal', () {

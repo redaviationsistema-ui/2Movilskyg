@@ -20,7 +20,7 @@ enum EmptyLegBookingStatus {
   unknown;
 
   String get label => switch (this) {
-    held => 'Apartado temporal',
+    held => 'Apartado vigente',
     expired => 'Vencido',
     cancelled => 'Cancelado',
     confirmed => 'Confirmado',

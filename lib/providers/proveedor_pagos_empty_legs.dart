@@ -231,7 +231,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       } else {
         if (!fresh.actions.containsKey(purpose)) {
           throw const EmptyLegPaymentSheetException(
-            'Laravel no autoriza este tipo de pago en el estado actual.',
+            'Este tipo de pago no está disponible en el estado actual de tu reservación.',
           );
         }
         final previous = await _journal.read(account, bookingId, purpose);
@@ -345,7 +345,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
           fresh.financialStatus == 'review_required') {
         availability = fresh;
         throw const EmptyLegPaymentSheetException(
-          'Laravel ya no autoriza recuperar este intento. Actualiza su estado.',
+          'Ya no es posible recuperar este intento. Actualiza el estado del pago.',
         );
       }
       final detail = await _service.payment(bookingId, active.id);
@@ -362,12 +362,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       if (!_current(epoch, account)) return;
       if (recovered.payment.id != active.id ||
           recovered.payment.status != 'requires_action') {
-        throw const FormatException('Laravel devolvió un intento distinto.');
+        throw const FormatException('La información recibida no coincide con este intento de pago.');
       }
       currentPayment = recovered.payment;
       final secret = recovered.clientSecret;
       if (secret == null || secret.isEmpty) {
-        statusMessage = 'Laravel no autorizó abrir PaymentSheet. Consulta el estado del pago.';
+        statusMessage = 'No fue posible abrir la pantalla de pago. Consulta el estado antes de intentarlo de nuevo.';
         await _verify(bookingId, active.id, epoch, account);
         return;
       }
@@ -458,7 +458,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     confirmedBooking =
         booking.status == EmptyLegBookingStatus.confirmed ? booking : null;
     if (confirmedBooking != null) {
-      statusMessage = 'Laravel confirmó la reservación.';
+      statusMessage = 'La reservación está confirmada.';
     } else if (booking.financial?.status == 'refund_pending') {
       statusMessage =
           'El pago fue recibido tarde y la devolución está pendiente.';
@@ -466,10 +466,10 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       statusMessage = 'El movimiento requiere revisión. No inicies otro pago.';
     } else if (currentPayment?.status == 'succeeded') {
       statusMessage =
-          'Stripe recibió el pago, pero Laravel todavía no confirma el vuelo.';
+          'El procesador recibió el pago, pero aún no se confirma la reservación.';
     } else {
       statusMessage =
-          'La reservación sigue pendiente de confirmación por Laravel.';
+          'La reservación sigue pendiente de confirmación.';
     }
     availability = await _service.availability(bookingId);
     history = await _service.history(bookingId);

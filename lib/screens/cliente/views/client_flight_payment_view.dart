@@ -27,6 +27,7 @@ class ClientFlightPaymentView extends StatelessWidget {
     required this.emailController,
     required this.cardPaymentPanel,
     required this.linkPaymentPanel,
+    this.financialSummary = const SizedBox.shrink(),
     required this.onSelectCard,
     required this.onSelectLink,
     required this.showTripsShortcut,
@@ -57,6 +58,7 @@ class ClientFlightPaymentView extends StatelessWidget {
   final TextEditingController emailController;
   final Widget cardPaymentPanel;
   final Widget linkPaymentPanel;
+  final Widget financialSummary;
   final VoidCallback onSelectCard;
   final VoidCallback onSelectLink;
   final bool showTripsShortcut;
@@ -112,6 +114,8 @@ class ClientFlightPaymentView extends StatelessWidget {
                   ),
                   const SizedBox(height: 20),
                   _PaymentBreakdownList(items: paymentBreakdown, total: amount),
+                  const SizedBox(height: 20),
+                  financialSummary,
                   const SizedBox(height: 20),
                   _ReservationSummary(
                     passengerLabel: passengerLabel,

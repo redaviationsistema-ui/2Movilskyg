@@ -230,7 +230,7 @@ void main() {
 
         await provider.pay(42, 'deposit');
         expect(api.createdPurposes, isEmpty);
-        expect(provider.errorMessage, contains('no autoriza'));
+        expect(provider.errorMessage, contains('no está disponible'));
         await provider.pay(42, 'full');
         expect(api.createdPurposes, ['full']);
         provider.dispose();

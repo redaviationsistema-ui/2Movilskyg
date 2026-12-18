@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -66,6 +67,10 @@ class _ClientContractScreenState extends State<ClientContractScreen>
   bool _waitingForExternalSignatureReturn = false;
   String _submitMessage = '';
   String _externalContractId = '';
+  String _verifiedContractStatus = '';
+  bool? _signedPdfAvailable;
+  int _contractRequestEpoch = 0;
+  Completer<void>? _contractRequestAbort;
   int? _expandedContractSection;
   bool _showAvailabilityAlternatives = false;
 
@@ -74,11 +79,14 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _signatureController.addListener(_handleSignatureChange);
+    unawaited(_refreshContractStatus());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _contractRequestEpoch++;
+    _cancelContractRequest();
     _signatureController.removeListener(_handleSignatureChange);
     _signatureController.dispose();
     _drawnSignatureController.dispose();
@@ -537,7 +545,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
       fallbackCustomerName: auth.user?.companyName,
       fallbackRepresentativeName: auth.user?.name,
     );
-    final isSigned = _contractAlreadySigned(request);
+    final isSigned = _verifiedContractStatus == 'completed';
 
     return Scaffold(
       backgroundColor: const Color(0xFF07111D),
@@ -589,6 +597,13 @@ class _ClientContractScreenState extends State<ClientContractScreen>
                     isLoading: _externalSigning,
                     isWaitingForReturn: _waitingForExternalSignatureReturn,
                   ),
+                  const SizedBox(height: 8),
+                  _ContractVerificationStatus(
+                    status: _verifiedContractStatus,
+                    signedPdfAvailable: _signedPdfAvailable,
+                    loading: _externalSigning,
+                    onRefresh: _externalSigning ? null : _refreshContractStatus,
+                  ),
                   const SizedBox(height: 14),
                   _PremiumAcceptanceRow(
                     value: _accepted,
@@ -635,16 +650,82 @@ class _ClientContractScreenState extends State<ClientContractScreen>
   }
 
   bool _contractAlreadySigned(Map<String, dynamic> request) {
-    final status =
-        _firstMeaningfulText([
-          request['contract_status'],
-          request['docusign_status'],
-          request['envelope_status'],
-        ], fallback: '').toLowerCase();
-    return request['contract_signed'] == true ||
-        status.contains('signed') ||
-        status.contains('firmado') ||
-        status.contains('completed');
+    return _verifiedContractStatus == 'completed';
+  }
+
+  Future<void> _refreshContractStatus() async {
+    final reservationId = _reservationId(widget.request);
+    final contractId =
+        _externalContractId.isNotEmpty
+            ? _externalContractId
+            : _contractEntityId(widget.request);
+    if (reservationId.isEmpty && contractId.isEmpty) return;
+    final epoch = ++_contractRequestEpoch;
+    final aborter = _beginContractRequest();
+    if (mounted) setState(() => _externalSigning = true);
+    try {
+      final payload =
+          contractId.isNotEmpty
+              ? await ApiClient.instance.getClientContractStatus(
+                contractId,
+                abortTrigger: aborter.future,
+              )
+              : await ApiClient.instance.getClientContract(
+                reservationId: reservationId,
+                abortTrigger: aborter.future,
+              );
+      if (!mounted || epoch != _contractRequestEpoch) return;
+      final data = _nestedMap(payload['data']);
+      final contract =
+          _nestedMap(payload['contract']).isNotEmpty
+              ? _nestedMap(payload['contract'])
+              : _nestedMap(data['contract']);
+      final frontend =
+          _nestedMap(payload['frontend_state']).isNotEmpty
+              ? _nestedMap(payload['frontend_state'])
+              : _nestedMap(data['frontend_state']);
+      final status =
+          (frontend['ui_status'] ??
+                  contract['docusign_status'] ??
+                  contract['status'] ??
+                  '')
+              .toString()
+              .trim()
+              .toLowerCase();
+      setState(() {
+        _verifiedContractStatus = status;
+        _signedPdfAvailable =
+            frontend['signed_pdf_url'] != null ||
+            (contract['signed_pdf_path']?.toString().trim().isNotEmpty ??
+                false);
+      });
+    } catch (_) {
+      if (!mounted || epoch != _contractRequestEpoch) return;
+      setState(() {
+        _verifiedContractStatus = '';
+        _signedPdfAvailable = null;
+      });
+    } finally {
+      if (mounted && epoch == _contractRequestEpoch) {
+        setState(() => _externalSigning = false);
+      }
+      if (identical(_contractRequestAbort, aborter)) {
+        _contractRequestAbort = null;
+      }
+    }
+  }
+
+  Completer<void> _beginContractRequest() {
+    _cancelContractRequest();
+    final aborter = Completer<void>();
+    _contractRequestAbort = aborter;
+    return aborter;
+  }
+
+  void _cancelContractRequest() {
+    final aborter = _contractRequestAbort;
+    _contractRequestAbort = null;
+    if (aborter != null && !aborter.isCompleted) aborter.complete();
   }
 
   bool get _canContinue =>
@@ -738,7 +819,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
               'return_url': returnUrl,
               'callback_url': returnUrl,
               'return_path': kDocuSignReturnPath,
-              'regenerate': true,
+              'regenerate': false,
               'docusign': {
                 'provider': 'docusign',
                 'client_signature_anchor': '/sig_cliente/',
@@ -805,7 +886,10 @@ class _ClientContractScreenState extends State<ClientContractScreen>
   Future<void> _validateExternalSignatureAfterReturn() async {
     if (_externalSigning || _submitting) return;
 
-    final contractEntityId = _contractEntityId(widget.request);
+    final contractEntityId =
+        _externalContractId.isNotEmpty
+            ? _externalContractId
+            : _contractEntityId(widget.request);
     if (contractEntityId.isEmpty) return;
 
     setState(() {
@@ -815,18 +899,26 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     });
 
     try {
+      final requestEpoch = ++_contractRequestEpoch;
       Map<String, dynamic>? statusPayload;
       for (var attempt = 0; attempt < 4; attempt++) {
         if (_externalContractId.isNotEmpty) {
+          final aborter = _beginContractRequest();
           try {
             statusPayload = await ApiClient.instance.getClientContractStatus(
               _externalContractId,
+              abortTrigger: aborter.future,
             );
           } catch (_) {
             statusPayload = null;
+          } finally {
+            if (identical(_contractRequestAbort, aborter)) {
+              _contractRequestAbort = null;
+            }
           }
         }
 
+        if (!mounted || requestEpoch != _contractRequestEpoch) return;
         if (_contractReadyForPayment(statusPayload)) break;
         await Future<void>.delayed(const Duration(milliseconds: 900));
       }
@@ -5195,3 +5287,66 @@ List<_ContractSection> _clauses(_ContractModel model) => [
     ],
   ),
 ];
+
+class _ContractVerificationStatus extends StatelessWidget {
+  const _ContractVerificationStatus({
+    required this.status,
+    required this.signedPdfAvailable,
+    required this.loading,
+    required this.onRefresh,
+  });
+
+  final String status;
+  final bool? signedPdfAvailable;
+  final bool loading;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final label =
+        status == 'completed'
+            ? 'Firma verificada por Laravel'
+            : status.isEmpty
+            ? 'Estado de firma sin verificar'
+            : 'Estado DocuSign: $status';
+    final pdfLabel =
+        signedPdfAvailable == true
+            ? 'PDF firmado disponible'
+            : signedPdfAvailable == false
+            ? 'PDF firmado pendiente'
+            : 'Disponibilidad del PDF sin verificar';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111F2D),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF26384A)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: Colors.white)),
+                const SizedBox(height: 3),
+                Text(pdfLabel, style: const TextStyle(color: Colors.white70)),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Consultar estado nuevamente',
+            onPressed: loading ? null : onRefresh,
+            icon:
+                loading
+                    ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                    : const Icon(Icons.refresh, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+}

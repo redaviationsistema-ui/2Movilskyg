@@ -20,24 +20,14 @@ class PaymentAuthorizationState {
   factory PaymentAuthorizationState.fromBackend(Map<String, dynamic> payload) {
     final data = _map(payload['data']);
     final source = {...payload, ...data};
-    final request = _map(source['request'] ?? source['flight_request']);
-    final reservation = _map(source['reservation']);
-    final contract = _map(source['contract']);
     final availability = _map(source['availability']);
     final paymentAvailability = _map(source['payment_availability']);
-    final payment = _map(source['payment_authorization'] ?? source['payment']);
+    final payment = _map(source['payment_authorization']);
     final blockingReasons = _stringList(source['blocking_reasons']);
     final invalidReason = source['invalid_reason']?.toString().trim() ?? '';
 
-    final requestReady =
-        _explicitTrue(source, const ['request_ready', 'request_valid']) ||
-        _explicitTrue(request, const ['ready_for_payment', 'is_valid']);
-    final reservationReady =
-        _explicitTrue(source, const [
-          'reservation_ready',
-          'reservation_valid',
-        ]) ||
-        _explicitTrue(reservation, const ['ready_for_payment', 'is_valid']);
+    // Readiness flags and local contract snapshots are descriptive only. A
+    // payment is permitted only by the dedicated Laravel authorization API.
     final nestedPaymentAvailability = _map(paymentAvailability['availability']);
     final aircraftAvailableValue =
         source['aircraft_available'] ??
@@ -49,18 +39,7 @@ class PaymentAuthorizationState {
     final backendAuthorized = _parseBool(
       source['authorized'] ?? source['payment_authorized'],
     );
-    final canPay = _parseBool(
-      source['can_pay'] ??
-          source['authorized'] ??
-          payment['can_pay'] ??
-          payment['authorized'],
-    );
-    final paymentAuthorized =
-        canPay ||
-        backendAuthorized ||
-        _explicitTrue(source, const ['ready_for_checkout']) ||
-        _explicitTrue(payment, const ['authorized', 'can_pay']);
-    final contractCompleted = _contractCompleted(source, contract);
+    final canPay = _parseBool(source['can_pay'] ?? payment['can_pay']);
     final aircraftAvailable = _parseBool(aircraftAvailableValue);
     final backendApproved =
         backendAuthorized &&
@@ -69,13 +48,7 @@ class PaymentAuthorizationState {
         invalidReason.isEmpty;
     final effectiveAircraftAvailable =
         backendApproved ? true : aircraftAvailable;
-    final authorized =
-        backendApproved ||
-        (requestReady &&
-            reservationReady &&
-            contractCompleted &&
-            effectiveAircraftAvailable &&
-            paymentAuthorized);
+    final authorized = backendApproved;
 
     final backendMessage =
         source['message']?.toString().trim() ??
@@ -98,36 +71,10 @@ class PaymentAuthorizationState {
               ? 'El backend reporto bloqueos para autorizar el pago.'
               : invalidReason.isNotEmpty
               ? invalidReason
-              : !contractCompleted
-              ? 'El backend aun no confirma el contrato de DocuSign como completed.'
               : !effectiveAircraftAvailable
               ? 'La aeronave ya no esta disponible.'
               : 'El backend aun no autoriza el pago de esta reservacion.',
     );
-  }
-
-  static bool _contractCompleted(
-    Map<String, dynamic> source,
-    Map<String, dynamic> contract,
-  ) {
-    final values = [
-      source['docusign_status'],
-      source['envelope_status'],
-      source['contract_status'],
-      contract['docusign_status'],
-      contract['envelope_status'],
-      contract['status'],
-    ];
-    return values.any(
-      (value) => value?.toString().trim().toLowerCase() == 'completed',
-    );
-  }
-
-  static bool _explicitTrue(Map<String, dynamic> source, List<String> keys) {
-    for (final key in keys) {
-      if (_parseBool(source[key])) return true;
-    }
-    return false;
   }
 
   static bool _parseBool(dynamic value) {

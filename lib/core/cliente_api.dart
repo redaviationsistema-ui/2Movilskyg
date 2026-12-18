@@ -94,7 +94,8 @@ class ApiClient {
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw StateError('API_BASE_URL no es una URL valida.');
     }
-    final localHttpAllowed = const bool.fromEnvironment('ALLOW_HTTP_API') &&
+    final localHttpAllowed =
+        const bool.fromEnvironment('ALLOW_HTTP_API') &&
         uri.scheme == 'http' &&
         const {'127.0.0.1', '::1', 'localhost'}.contains(uri.host);
     if (uri.scheme != 'https' && !localHttpAllowed) {
@@ -774,7 +775,10 @@ class ApiClient {
     }();
   }
 
-  Future<Map<String, dynamic>> getClientContractStatus(String contractId) {
+  Future<Map<String, dynamic>> getClientContractStatus(
+    String contractId, {
+    Future<void>? abortTrigger,
+  }) {
     final normalizedId = contractId.trim();
     if (normalizedId.isEmpty) {
       throw const ApiException(
@@ -782,22 +786,29 @@ class ApiClient {
       );
     }
 
-    return getFirstAvailable([
-      '/cliente/contratos/$normalizedId/estado',
-      '/client/contracts/$normalizedId/status',
-      '/contracts/$normalizedId/status',
-    ], authenticated: true);
+    return getFirstAvailable(
+      [
+        '/cliente/contratos/$normalizedId/estado',
+        '/client/contracts/$normalizedId/status',
+        '/contracts/$normalizedId/status',
+      ],
+      authenticated: true,
+      abortTrigger: abortTrigger,
+    );
   }
 
   Future<Map<String, dynamic>> getClientContract({
     String reservationId = '',
     String flightRequestId = '',
+    Future<void>? abortTrigger,
   }) async {
     var normalizedReservationId = reservationId.trim();
     if (normalizedReservationId.isEmpty && flightRequestId.trim().isNotEmpty) {
-      final payload = await getFirstAvailable([
-        '/client/flight-requests/${flightRequestId.trim()}',
-      ], authenticated: true);
+      final payload = await getFirstAvailable(
+        ['/client/flight-requests/${flightRequestId.trim()}'],
+        authenticated: true,
+        abortTrigger: abortTrigger,
+      );
       final flightRequest = payload['flight_request'];
       if (flightRequest is Map) {
         final reservation = flightRequest['reservation'];
@@ -812,10 +823,14 @@ class ApiClient {
         'La solicitud aun no tiene una reserva asociada.',
       );
     }
-    return getFirstAvailable([
-      '/cliente/reservas/$normalizedReservationId/contrato',
-      '/client/reservations/$normalizedReservationId/contract',
-    ], authenticated: true);
+    return getFirstAvailable(
+      [
+        '/cliente/reservas/$normalizedReservationId/contrato',
+        '/client/reservations/$normalizedReservationId/contract',
+      ],
+      authenticated: true,
+      abortTrigger: abortTrigger,
+    );
   }
 
   Future<Uint8List> downloadClientContractPdf(String reservationId) {
@@ -937,6 +952,18 @@ class ApiClient {
       },
       fallbackStatusCodes: const {404, 405},
     );
+  }
+
+  Future<Map<String, dynamic>> getClientCharterFinancialSummary({
+    required String reservationId,
+  }) {
+    final id = reservationId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(
+        'No existe reservación para consultar sus pagos.',
+      );
+    }
+    return get('/cliente/reservas/$id/financial-summary', authenticated: true);
   }
 
   Future<Map<String, dynamic>> getClientCheckoutSuccess({
@@ -1589,6 +1616,7 @@ class ApiClient {
     Map<String, String>? query,
     Set<int>? fallbackStatusCodes,
     bool expireSessionOnUnauthorized = true,
+    Future<void>? abortTrigger,
   }) async {
     ApiException? lastError;
 
@@ -1599,6 +1627,7 @@ class ApiClient {
           authenticated: authenticated,
           query: query,
           expireSessionOnUnauthorized: expireSessionOnUnauthorized,
+          abortTrigger: abortTrigger,
         );
       } on ApiException catch (error) {
         if (!_shouldTryAlternative(error, fallbackStatusCodes)) rethrow;
@@ -1755,6 +1784,7 @@ class ApiClient {
     bool authenticated = false,
     Map<String, String>? query,
     bool expireSessionOnUnauthorized = true,
+    Future<void>? abortTrigger,
   }) async {
     return _request(
       path,
@@ -1762,6 +1792,7 @@ class ApiClient {
       authenticated: authenticated,
       query: query,
       expireSessionOnUnauthorized: expireSessionOnUnauthorized,
+      abortTrigger: abortTrigger,
     );
   }
 
@@ -1933,6 +1964,7 @@ class ApiClient {
     Map<String, String>? headers,
     bool expireSessionOnUnauthorized = true,
     bool omitBody = false,
+    Future<void>? abortTrigger,
   }) async {
     final stopwatch = Stopwatch()..start();
     final response = await _send(
@@ -1944,11 +1976,12 @@ class ApiClient {
       query: query,
       headers: headers,
       omitBody: omitBody,
+      abortTrigger: abortTrigger,
     );
     if (AppEnvironment.current.allowsDiagnosticLogs) {
       debugPrint(
         // '[API response] method=$method path=$path status=${response.statusCode} elapsedMs=${stopwatch.elapsedMilliseconds}',
-      '',
+        '',
       );
     }
     return _decode(
@@ -1970,15 +2003,15 @@ class ApiClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     bool omitBody = false,
+    Future<void>? abortTrigger,
   }) async {
     final uri = _uri(candidate, path, query);
     final requestHeaders = {
       ..._headers(authenticated: authenticated),
       ...?headers,
     };
-    final traceRequestId = _shouldTraceEmptyLegRequest(uri)
-        ? Uuid().v4()
-        : null;
+    final traceRequestId =
+        _shouldTraceEmptyLegRequest(uri) ? Uuid().v4() : null;
     if (traceRequestId != null) {
       requestHeaders.addAll({
         'X-Empty-Leg-Test-Source': 'flutter',
@@ -1997,7 +2030,12 @@ class ApiClient {
             body: omitBody ? null : jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
+        _logHttpResponse(
+          method: method,
+          uri: uri,
+          response: response,
+          requestId: traceRequestId,
+        );
         return response;
       case 'PATCH':
         final response = await _guardHttpRequest(
@@ -2007,7 +2045,12 @@ class ApiClient {
             body: jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
+        _logHttpResponse(
+          method: method,
+          uri: uri,
+          response: response,
+          requestId: traceRequestId,
+        );
         return response;
       case 'PUT':
         final response = await _guardHttpRequest(
@@ -2017,19 +2060,43 @@ class ApiClient {
             body: jsonEncode(body ?? {}),
           ),
         );
-        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
+        _logHttpResponse(
+          method: method,
+          uri: uri,
+          response: response,
+          requestId: traceRequestId,
+        );
         return response;
       case 'DELETE':
         final response = await _guardHttpRequest(
           () => _httpClient.delete(uri, headers: requestHeaders),
         );
-        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
+        _logHttpResponse(
+          method: method,
+          uri: uri,
+          response: response,
+          requestId: traceRequestId,
+        );
         return response;
       default:
-        final response = await _guardHttpRequest(
-          () => _httpClient.get(uri, headers: requestHeaders),
+        final response = await _guardHttpRequest(() async {
+          if (abortTrigger == null) {
+            return _httpClient.get(uri, headers: requestHeaders);
+          }
+          final request = http.AbortableRequest(
+            'GET',
+            uri,
+            abortTrigger: abortTrigger,
+          )..headers.addAll(requestHeaders);
+          final streamed = await _httpClient.send(request);
+          return http.Response.fromStream(streamed);
+        });
+        _logHttpResponse(
+          method: method,
+          uri: uri,
+          response: response,
+          requestId: traceRequestId,
         );
-        _logHttpResponse(method: method, uri: uri, response: response, requestId: traceRequestId);
         return response;
     }
   }
@@ -2091,7 +2158,9 @@ class ApiClient {
   }
 
   bool _shouldTraceEmptyLegRequest(Uri uri) {
-    if (!_emptyLegLocalTrace || !kDebugMode || _emptyLegLocalRunId.isEmpty ||
+    if (!_emptyLegLocalTrace ||
+        !kDebugMode ||
+        _emptyLegLocalRunId.isEmpty ||
         !const {'127.0.0.1', '::1', 'localhost'}.contains(uri.host)) {
       return false;
     }
@@ -2185,7 +2254,6 @@ class ApiClient {
       );
     }
 
-    
     final Map<String, dynamic> decoded =
         decodedRaw is Map<String, dynamic>
             ? decodedRaw

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../models/aeropuerto.dart';
 import '../../../models/empty_legs/empty_leg.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
+import '../../../models/empty_legs/empty_leg_reschedule_proposal.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_empty_legs.dart';
 import '../../../providers/proveedor_reservas_empty_legs.dart';
