@@ -107,6 +107,7 @@ class EmptyLegPublication {
     this.depositPercent,
     this.deadline,
     this.publishedAt,
+    this.availabilityStatus,
     this.inventory = const EmptyLegInventory(),
   });
   final String? status;
@@ -116,7 +117,50 @@ class EmptyLegPublication {
   final int? depositPercent;
   final DateTime? deadline;
   final DateTime? publishedAt;
+  final String? availabilityStatus;
   final EmptyLegInventory inventory;
+
+  bool canBookAt(DateTime now) {
+    final deadlineAt = deadline;
+    return inventory.canBook &&
+        inventory.available != null &&
+        inventory.available! > 0 &&
+        deadlineAt != null &&
+        deadlineAt.isAfter(now.toUtc()) &&
+        (availabilityStatus == null || availabilityStatus == 'available');
+  }
+
+  String availabilityLabel({int? availableSeats, DateTime? now}) {
+    final state =
+        availabilityStatus ??
+        (availableSeats == null
+            ? 'unknown'
+            : !inventory.canBook
+            ? (availableSeats > 0 ? 'bookings_disabled' : 'unknown')
+            : availableSeats == 0
+            ? 'sold_out'
+            : 'available');
+    final seats = availableSeats ?? inventory.available;
+    if (state == 'cancelled') return 'Cancelado';
+    if (state == 'off_sale') return 'Fuera de venta';
+    if (deadline == null) return 'Disponibilidad no confirmada';
+    if (state == 'closed' ||
+        (deadline != null &&
+            !deadline!.isAfter((now ?? DateTime.now().toUtc()).toUtc()))) {
+      return 'Reservaciones cerradas';
+    }
+    return switch (state) {
+      'available' =>
+        seats == null ? 'Disponibilidad no confirmada' : '$seats disponibles',
+      'sold_out' => 'Agotado',
+      'bookings_disabled' => 'Apartados no habilitados',
+      'booking_unavailable' => 'Reservaciones no disponibles',
+      'closed' => 'Reservaciones cerradas',
+      'cancelled' => 'Cancelado',
+      'off_sale' => 'Fuera de venta',
+      _ => 'Disponibilidad no confirmada',
+    };
+  }
 
   int? get estimatedDeposit {
     final price = priceMinor;
@@ -142,6 +186,7 @@ class EmptyLegPublication {
       depositPercent: _integer(value['deposit_percent']),
       deadline: _instant(value['booking_deadline_at']),
       publishedAt: _instant(value['published_at']),
+      availabilityStatus: _text(value['availability_status']),
       inventory: EmptyLegInventory.fromJson(value),
     );
   }

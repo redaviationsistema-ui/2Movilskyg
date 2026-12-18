@@ -18,6 +18,7 @@ import 'package:red_sky/screens/cliente/empty_legs/pantalla_empty_legs.dart';
 import 'package:red_sky/screens/cliente/empty_legs/pantalla_notificaciones_empty_legs.dart';
 import 'package:red_sky/screens/cliente/views/pantalla_historial_cliente.dart';
 import 'package:red_sky/screens/auth/pantalla_puerta_autenticacion.dart';
+import 'package:red_sky/services/servicio_empty_legs.dart';
 
 const _driver = String.fromEnvironment('EMPTY_LEGS_LOCAL_DRIVER');
 const _driverKey = String.fromEnvironment('EMPTY_LEGS_LOCAL_DRIVER_KEY');
@@ -28,7 +29,9 @@ const _password = String.fromEnvironment('EMPTY_LEGS_LOCAL_PASSWORD');
 const _secondEmail = String.fromEnvironment('EMPTY_LEGS_LOCAL_SECOND_EMAIL');
 const _targetLegId = int.fromEnvironment('EMPTY_LEGS_LOCAL_LEG_ID');
 const _scenario = String.fromEnvironment('EMPTY_LEGS_LOCAL_SCENARIO');
-const _captureScreenshots = bool.fromEnvironment('EMPTY_LEGS_CAPTURE_SCREENSHOT');
+const _captureScreenshots = bool.fromEnvironment(
+  'EMPTY_LEGS_CAPTURE_SCREENSHOT',
+);
 const _proposalUuid = String.fromEnvironment('EMPTY_LEGS_PROPOSAL_UUID');
 const _proposalDecision = String.fromEnvironment(
   'EMPTY_LEGS_PROPOSAL_DECISION',
@@ -129,7 +132,8 @@ bool _local(String value) {
 
 Map<String, dynamic> _userFromResponse(Map<String, dynamic> response) {
   final data = response['data'];
-  final value = response['user'] ??
+  final value =
+      response['user'] ??
       (data is Map ? data['user'] ?? data['account'] : null);
   return Map<String, dynamic>.from(value as Map);
 }
@@ -138,7 +142,8 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
     'cliente aparta desde el CTA visible después de cerrar el tutorial',
-    skip: _scenario != '8b1-cta' ||
+    skip:
+        _scenario != '8b1-cta' ||
         !_local(_api) ||
         _email.isEmpty ||
         _password.isEmpty ||
@@ -154,6 +159,14 @@ void main() {
           }
           if (finder.evaluate().isNotEmpty) return;
         }
+        final visibleText = find
+            .byType(Text)
+            .evaluate()
+            .map((element) => (element.widget as Text).data)
+            .whereType<String>()
+            .toList(growable: false);
+        // ignore: avoid_print
+        print('EMPTY_LEGS_WAIT_DIAGNOSTIC finder=$finder visible=$visibleText');
         expect(finder, findsWidgets);
       }
 
@@ -175,7 +188,36 @@ void main() {
       await auth.signIn(email: _email, password: _password);
       expect(auth.isAuthenticated, isTrue);
       expect(auth.user?.id, _clientAUserId);
+      expect(ApiClient.instance.baseUrl, _api);
       await ApiClient.instance.me();
+
+      final emptyLegs = EmptyLegService(api: ApiClient.instance);
+      final catalog = await emptyLegs.list();
+      expect(catalog.legs.map((leg) => leg.id), contains(_targetLegId));
+      final initialLeg = await emptyLegs.detail(_targetLegId);
+      final initialPublication = initialLeg.publication!;
+      final initialInventory = initialPublication.inventory;
+      expect(initialPublication.canBookAt(DateTime.now().toUtc()), isTrue);
+      expect(initialPublication.offeredSeats, greaterThan(1));
+      expect(initialInventory.available, greaterThan(1));
+      expect(
+        initialInventory.available,
+        lessThanOrEqualTo(initialPublication.offeredSeats!),
+      );
+      expect(
+        initialPublication.deadline!.isAfter(DateTime.now().toUtc()),
+        isTrue,
+      );
+      expect(
+        initialInventory.available,
+        initialPublication.offeredSeats! -
+            initialInventory.held! -
+            initialInventory.confirmed!,
+      );
+      final existingBookingIds =
+          (await EmptyLegBookingService(
+            api: ApiClient.instance,
+          ).list(1)).bookings.map((booking) => booking.id).toSet();
 
       await tap(find.widgetWithText(TextButton, 'Explorar vuelos'));
       final card = find.byKey(ValueKey<int>(_targetLegId));
@@ -185,13 +227,18 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tap(find.descendant(of: card, matching: find.text('Ver vuelo')));
-      await wait(find.text('Información comercial'));
+      await wait(find.text('INFORMACIÓN COMERCIAL'));
       final bookingCta = find.text('Apartar lugares').last;
-      await Scrollable.ensureVisible(
-        tester.element(bookingCta),
-        alignment: .5,
-      );
+      await Scrollable.ensureVisible(tester.element(bookingCta), alignment: .5);
       await wait(bookingCta.hitTestable());
+      expect(find.text('Asientos ofrecidos'), findsOneWidget);
+      expect(find.text('Ofrecidos'), findsOneWidget);
+      expect(find.text('Disponibles'), findsOneWidget);
+      expect(
+        find.text(initialPublication.offeredSeats!.toString()),
+        findsWidgets,
+      );
+      expect(find.text(initialInventory.available!.toString()), findsWidgets);
       if (_captureScreenshots) {
         await IntegrationTestWidgetsFlutterBinding.instance.takeScreenshot(
           'empty-legs-8b1-cta-visible',
@@ -202,6 +249,10 @@ void main() {
         print('EMPTY_LEGS_8B1_CTA_VISIBLE');
         await Future<void>.delayed(const Duration(seconds: 8));
       }
+      await tap(find.byTooltip('Agregar lugar'));
+      expect(find.text('2'), findsWidgets);
+      expect(tester.widget<Text>(find.text('2').last).style?.fontSize, 18);
+      expect(bookingCta.hitTestable(), findsOneWidget);
       await tap(bookingCta);
       await wait(find.text('Pasajeros del apartado'));
 
@@ -210,25 +261,61 @@ void main() {
       ).list(1);
       final holds = page.bookings
           .where((booking) => booking.leg?.id == _targetLegId)
-          .where((booking) => booking.status.name == 'held');
+          .where((booking) => booking.status.name == 'held')
+          .where((booking) => !existingBookingIds.contains(booking.id));
       expect(holds, isNotEmpty);
+      final hold = holds.first;
+      expect(hold.quantity, 2);
+      expect(hold.amounts.total, hold.amounts.unit * hold.quantity);
+      expect(
+        hold.amounts.deposit,
+        (hold.amounts.total * hold.amounts.depositPercent + 50) ~/ 100,
+      );
+      expect(hold.expiresAt.isAfter(DateTime.now().toUtc()), isTrue);
+      final inventoryAfterHold =
+          (await emptyLegs.detail(_targetLegId)).publication!.inventory;
+      expect(inventoryAfterHold.held, initialInventory.held! + hold.quantity);
+      expect(
+        inventoryAfterHold.available,
+        initialInventory.available! - hold.quantity,
+      );
       if (_captureScreenshots) {
         await IntegrationTestWidgetsFlutterBinding.instance.takeScreenshot(
           'empty-legs-8b1-cta-booking-hold',
         );
       }
 
-      final passengerField = find.byType(TextFormField).first;
-      await tester.enterText(passengerField, 'Pasajero Prueba Local');
+      final passengerFields = find.byType(TextFormField);
+      expect(passengerFields, findsNWidgets(hold.quantity));
+      for (var index = 0; index < hold.quantity; index++) {
+        await tester.enterText(
+          passengerFields.at(index),
+          'Synthetic Passenger ${index + 1}',
+        );
+      }
       FocusManager.instance.primaryFocus?.unfocus();
       await tap(find.text('Guardar y ver resumen'));
-      await wait(find.text('Tiempo restante'));
+      for (var i = 0; i < 180; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.text('Pasajeros del apartado').evaluate().isEmpty) break;
+      }
+      expect(find.text('Pasajeros del apartado'), findsNothing);
+      await wait(find.text('APARTADO TEMPORAL'));
+      await wait(find.text('Detalle del apartado'));
+      expect(find.text('Resumen del apartado'), findsOneWidget);
+      expect(find.textContaining('Anticipo requerido'), findsOneWidget);
+      if (_captureScreenshots) {
+        await IntegrationTestWidgetsFlutterBinding.instance.takeScreenshot(
+          'empty-legs-8b1-booking-summary',
+        );
+      }
     },
   );
 
   testWidgets(
     'cliente abre la notificación de finalización desde el menú visible',
-    skip: _scenario != '8a33-notification' ||
+    skip:
+        _scenario != '8a33-notification' ||
         !_local(_api) ||
         _sessionEmailC.isEmpty ||
         _sessionPassword.isEmpty,
@@ -242,27 +329,35 @@ void main() {
         expect(finder, findsWidgets);
       }
 
-
       await app.main();
       await wait(find.byType(AuthGateScreen));
       final context = tester.element(find.byType(AuthGateScreen));
       final auth = context.read<AuthProvider>();
       await auth.signIn(email: _sessionEmailC, password: _sessionPassword);
       expect(auth.user?.id, _sessionUserC);
-      expect(_userFromResponse(await ApiClient.instance.me())['id'].toString(), _sessionUserC);
+      expect(
+        _userFromResponse(await ApiClient.instance.me())['id'].toString(),
+        _sessionUserC,
+      );
       Navigator.of(context).push<void>(
         MaterialPageRoute<void>(builder: (_) => const ClientHistoryScreen()),
       );
       await tester.pumpAndSettle();
       expect(find.text('Tus vuelos'), findsOneWidget);
-      final notificationButtons = tester.widgetList<IconButton>(find.byType(IconButton));
+      final notificationButtons = tester.widgetList<IconButton>(
+        find.byType(IconButton),
+      );
       final notificationButton = notificationButtons.firstWhere(
-        (button) => button.tooltip == 'Notificaciones' && button.onPressed != null,
+        (button) =>
+            button.tooltip == 'Notificaciones' && button.onPressed != null,
       );
       notificationButton.onPressed!.call();
       await tester.pumpAndSettle();
       await wait(find.text('Notificaciones Empty Legs'));
-      expect(find.textContaining('Empty Leg operation completed'), findsOneWidget);
+      expect(
+        find.textContaining('Empty Leg operation completed'),
+        findsOneWidget,
+      );
       await IntegrationTestWidgetsFlutterBinding.instance.takeScreenshot(
         'empty-legs-8a33-notifications-visible',
       );
@@ -270,7 +365,8 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 15));
       }
       final notificationProvider =
-          tester.element(find.byType(EmptyLegNotificationsScreen))
+          tester
+              .element(find.byType(EmptyLegNotificationsScreen))
               .read<EmptyLegNotificationProvider>();
       final item = find.ancestor(
         of: find.textContaining('Empty Leg operation completed'),
@@ -298,7 +394,8 @@ void main() {
 
   testWidgets(
     'respuesta HTTP real de A se descarta después de cambiar a B en reservas y finanzas',
-    skip: _scenario != '8a33-session' ||
+    skip:
+        _scenario != '8a33-session' ||
         !_local(_sessionControlUrl) ||
         !_local(_api) ||
         _sessionControlKey.length < 32 ||
@@ -317,12 +414,13 @@ void main() {
         expect(finder, findsWidgets);
       }
 
-
       Future<Map<String, dynamic>> controlStatus(String slot) async {
-        final response = await http.get(
-          Uri.parse('$_sessionControlUrl/__control/status?slot=$slot'),
-          headers: {'X-Empty-Leg-Session-Control': _sessionControlKey},
-        ).timeout(const Duration(seconds: 5));
+        final response = await http
+            .get(
+              Uri.parse('$_sessionControlUrl/__control/status?slot=$slot'),
+              headers: {'X-Empty-Leg-Session-Control': _sessionControlKey},
+            )
+            .timeout(const Duration(seconds: 5));
         expect(response.statusCode, 200);
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
@@ -337,14 +435,16 @@ void main() {
       }
 
       Future<void> release(String slot, {int expectedStatus = 200}) async {
-        final response = await http.post(
-          Uri.parse('$_sessionControlUrl/__control/release'),
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Empty-Leg-Session-Control': _sessionControlKey,
-          },
-          body: jsonEncode({'slot': slot}),
-        ).timeout(const Duration(seconds: 5));
+        final response = await http
+            .post(
+              Uri.parse('$_sessionControlUrl/__control/release'),
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Empty-Leg-Session-Control': _sessionControlKey,
+              },
+              body: jsonEncode({'slot': slot}),
+            )
+            .timeout(const Duration(seconds: 5));
         expect(response.statusCode, expectedStatus);
       }
 
@@ -356,7 +456,10 @@ void main() {
       final payments = context.read<EmptyLegPaymentProvider>();
       await auth.signIn(email: _sessionEmailA, password: _sessionPassword);
       expect(auth.user?.id, _sessionUserA);
-      expect(_userFromResponse(await ApiClient.instance.me())['id'].toString(), _sessionUserA);
+      expect(
+        _userFromResponse(await ApiClient.instance.me())['id'].toString(),
+        _sessionUserA,
+      );
 
       // Exercise the same authenticated Flutter booking provider used by the catalog CTA.
       await bookings.bindAccount(_sessionUserA);
@@ -377,16 +480,25 @@ void main() {
       await auth.signIn(email: _sessionEmailB, password: _sessionPassword);
       expect(auth.user?.id, _sessionUserB);
       await bookings.bindAccount(_sessionUserB);
-      expect(_userFromResponse(await ApiClient.instance.me())['id'].toString(), _sessionUserB);
+      expect(
+        _userFromResponse(await ApiClient.instance.me())['id'].toString(),
+        _sessionUserB,
+      );
       await bookings.loadHistory();
-      expect(bookings.history.map((item) => item.id), isNot(contains(bookingA)));
+      expect(
+        bookings.history.map((item) => item.id),
+        isNot(contains(bookingA)),
+      );
       await release('reservation', expectedStatus: 201);
       await bookingRequest;
       await tester.pump(const Duration(milliseconds: 100));
       expect(auth.user?.id, _sessionUserB);
       expect(find.text('Pasajeros del apartado'), findsNothing);
       await bookings.loadHistory();
-      expect(bookings.history.map((item) => item.id), isNot(contains(bookingA)));
+      expect(
+        bookings.history.map((item) => item.id),
+        isNot(contains(bookingA)),
+      );
       final persistedA = await controlStatus('reservation');
       expect(persistedA['released'], isTrue);
       expect(persistedA['owner_user_id'], int.parse(_sessionUserA));
@@ -492,7 +604,7 @@ void main() {
         final add = find.byTooltip('Agregar lugar');
         if (two) await tap(add);
         await wait(find.text('Información comercial'));
-      await tap(find.text('Apartar lugares').last);
+        await tap(find.text('Apartar lugares').last);
         await wait(find.text('Pasajeros del apartado'));
       }
 

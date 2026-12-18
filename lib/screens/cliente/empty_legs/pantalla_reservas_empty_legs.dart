@@ -55,6 +55,42 @@ class _BookingOfferState extends State<_BookingOffer> {
   int _quantity = 1;
   bool _checking = false;
   String? _localError;
+  DateTime _now = DateTime.now().toUtc();
+  Timer? _deadlineTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleDeadlineUpdate();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BookingOffer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.leg.publication?.deadline !=
+        widget.leg.publication?.deadline) {
+      _scheduleDeadlineUpdate();
+    }
+  }
+
+  void _scheduleDeadlineUpdate() {
+    _deadlineTimer?.cancel();
+    _now = DateTime.now().toUtc();
+    final deadline = widget.leg.publication?.deadline;
+    if (deadline == null || !deadline.isAfter(_now)) return;
+    _deadlineTimer = Timer(
+      deadline.difference(_now) + const Duration(milliseconds: 10),
+      () {
+        if (mounted) setState(() => _now = DateTime.now().toUtc());
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _deadlineTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _reserve(EmptyLegBookingProvider bookings) async {
     if (_checking || bookings.writing) return;
@@ -75,10 +111,11 @@ class _BookingOfferState extends State<_BookingOffer> {
         if (!mounted || account != _clientId(context.read<AuthProvider>())) {
           return;
         }
-        final inventory = catalog.detail?.publication?.inventory;
+        final freshPublication = catalog.detail?.publication;
+        final inventory = freshPublication?.inventory;
         final available = inventory?.available ?? 0;
         if (catalog.detailError != null ||
-            inventory?.canBook != true ||
+            freshPublication?.canBookAt(DateTime.now().toUtc()) != true ||
             selected > available) {
           setState(() {
             if (available > 0 && selected > available) _quantity = available;
@@ -123,15 +160,27 @@ class _BookingOfferState extends State<_BookingOffer> {
     final bookings = context.watch<EmptyLegBookingProvider?>();
     final publication = widget.leg.publication;
     final inventory = publication?.inventory;
-    if (bookings == null || inventory == null || inventory.available == null) {
+    if (bookings == null) {
       return const SizedBox.shrink();
     }
+    if (inventory == null || inventory.available == null) {
+      return EmptyLegPanel(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Row(
+          children: [
+            const Expanded(child: Text('Apartar lugares', style: _title)),
+            const EmptyLegStatusBadge(label: 'Disponibilidad no confirmada'),
+          ],
+        ),
+      );
+    }
     final capacity = inventory.available!.clamp(0, 32767);
+    final canBook = publication!.canBookAt(_now);
     final pending = bookings.pending;
     final recovery = pending?.legId == widget.leg.id;
     final busy = bookings.writing || bookings.restoring || _checking;
     final count = capacity == 0 ? 1 : _quantity.clamp(1, capacity);
-    final unit = publication!.priceMinor;
+    final unit = publication.priceMinor;
     final total = unit == null ? null : BigInt.from(unit) * BigInt.from(count);
     final percent = publication.depositPercent ?? 0;
     final deposit =
@@ -145,24 +194,27 @@ class _BookingOfferState extends State<_BookingOffer> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 7,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Expanded(child: Text('Apartar lugares', style: _title)),
+              const Text('Apartar lugares', style: _title),
               EmptyLegStatusBadge(
-                label: capacity == 0 ? 'Agotado' : '$capacity disponibles',
-                positive: capacity > 0 && inventory.canBook,
+                label: publication.availabilityLabel(
+                  availableSeats: capacity,
+                  now: _now,
+                ),
+                positive:
+                    publication.availabilityStatus == 'sold_out'
+                        ? false
+                        : canBook
+                        ? true
+                        : null,
               ),
             ],
           ),
-          if (capacity > 0 && !inventory.canBook)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Apartados no disponibles para este vuelo.',
-                style: TextStyle(color: context.clientPalette.textSecondary),
-              ),
-            ),
-          if (inventory.canBook && capacity > 0 && pending == null) ...[
+          if (canBook && capacity > 0 && pending == null) ...[
             const SizedBox(height: 9),
             Row(
               children: [
@@ -244,7 +296,7 @@ class _BookingOfferState extends State<_BookingOffer> {
                 onPressed:
                     busy ||
                             bookings.journalUnavailable ||
-                            (!recovery && (!inventory.canBook || capacity < 1))
+                            (!recovery && (!canBook || capacity < 1))
                         ? null
                         : () => _reserve(bookings),
                 label: Text(

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'integration_target_guard.dart';
 
 enum AppEnvironmentName { development, staging, production }
 
@@ -20,10 +21,20 @@ class AppEnvironment {
       'APP_ENV',
       defaultValue: kReleaseMode ? 'production' : 'development',
     );
-    const rawUrl = String.fromEnvironment(
-      'API_BASE_URL',
-      defaultValue: 'https://uber-aviones.onrender.com/api/v1',
+    const integrationTest = bool.fromEnvironment(
+      'INTEGRATION_TEST',
+      defaultValue: false,
     );
+    const configuredUrl = String.fromEnvironment(
+      'API_BASE_URL',
+      defaultValue: '',
+    );
+    final rawUrl =
+        integrationTest
+            ? configuredUrl
+            : (configuredUrl.isEmpty
+                ? 'https://uber-aviones.onrender.com/api/v1'
+                : configuredUrl);
     final name = AppEnvironmentName.values.firstWhere(
       (item) => item.name == rawName.trim().toLowerCase(),
       orElse:
@@ -32,7 +43,11 @@ class AppEnvironment {
                 'APP_ENV debe ser development, staging o production.',
               ),
     );
-    final uri = Uri.tryParse(rawUrl.trim());
+    final safeUrl =
+        integrationTest
+            ? IntegrationTargetGuard.requireLoopbackApiBaseUrl(rawUrl)
+            : rawUrl.trim();
+    final uri = Uri.tryParse(safeUrl);
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw StateError('API_BASE_URL no es una URL válida.');
     }
@@ -41,7 +56,7 @@ class AppEnvironment {
     }
     return AppEnvironment._(
       name: name,
-      apiBaseUrl: rawUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+      apiBaseUrl: safeUrl.replaceAll(RegExp(r'/+$'), ''),
     );
   }
 }

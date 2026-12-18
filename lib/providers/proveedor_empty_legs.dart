@@ -20,6 +20,7 @@ class EmptyLegProvider extends ChangeNotifier {
   int _detailGeneration = 0;
   int _sessionGeneration = 0;
   int? _cursor;
+  Timer? _deadlineTimer;
   bool _disposed = false;
 
   Airport? origin;
@@ -47,6 +48,8 @@ class EmptyLegProvider extends ChangeNotifier {
     _detailGeneration++;
     _sessionGeneration++;
     _records.clear();
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
     _cursor = null;
     origin = null;
     destination = null;
@@ -78,6 +81,8 @@ class EmptyLegProvider extends ChangeNotifier {
     this.origin = origin;
     this.destination = destination;
     _records.clear();
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
     _cursor = null;
     await _load(reset: true);
   }
@@ -95,6 +100,10 @@ class EmptyLegProvider extends ChangeNotifier {
   }
 
   Future<void> _load({required bool reset}) async {
+    if (reset) {
+      _deadlineTimer?.cancel();
+      _deadlineTimer = null;
+    }
     final generation = ++_catalogGeneration;
     final cursor = reset ? null : _cursor;
     loading = reset;
@@ -113,6 +122,7 @@ class EmptyLegProvider extends ChangeNotifier {
       for (final leg in page.legs) {
         _records[leg.id] = leg;
       }
+      _scheduleDeadlineRefresh();
       final next = page.nextAfterId;
       _cursor = next != null && (cursor == null || next > cursor) ? next : null;
     } catch (failure) {
@@ -168,6 +178,7 @@ class EmptyLegProvider extends ChangeNotifier {
       if (_disposed || generation != _detailGeneration) return;
       detail = result;
       if (_records.containsKey(id)) _records[id] = result;
+      _scheduleDeadlineRefresh();
     } catch (failure) {
       if (_disposed || generation != _detailGeneration) return;
       detailUnavailable = failure is ApiException && failure.statusCode == 404;
@@ -191,9 +202,34 @@ class EmptyLegProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _scheduleDeadlineRefresh() {
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
+    final now = DateTime.now().toUtc();
+    DateTime? nearest;
+    final legs = [..._records.values, if (detail != null) detail!];
+    for (final leg in legs) {
+      final deadline = leg.publication?.deadline;
+      if (deadline != null &&
+          deadline.isAfter(now) &&
+          (nearest == null || deadline.isBefore(nearest))) {
+        nearest = deadline;
+      }
+    }
+    final deadline = nearest;
+    if (deadline == null) return;
+    _deadlineTimer = Timer(
+      deadline.difference(now) + const Duration(milliseconds: 10),
+      () {
+        if (!_disposed && _account != null) unawaited(refresh(supersede: true));
+      },
+    );
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _deadlineTimer?.cancel();
     super.dispose();
   }
 }

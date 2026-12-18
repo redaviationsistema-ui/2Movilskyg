@@ -39,6 +39,12 @@ Map<String, dynamic> flight(int id) => {
     'price_per_seat_minor': 245000,
     'currency': 'MXN',
     'deposit_percent': 50,
+    'booking_deadline_at': '2035-06-10T14:00:00Z',
+    'held_seats': 0,
+    'confirmed_seats': 0,
+    'available_seats': 3,
+    'can_book': false,
+    'availability_status': 'bookings_disabled',
   },
 };
 
@@ -85,18 +91,83 @@ void main() {
     expect(leg.departure!.isUtc, isTrue);
     expect(leg.duration, const Duration(minutes: 90));
     expect(leg.publication!.estimatedDeposit, 122500);
+    expect(
+      leg.publication!.availabilityLabel(availableSeats: 3),
+      'Apartados no habilitados',
+    );
+    expect(
+      EmptyLegPublication.fromJson({
+        'offered_seats': 5,
+        'held_seats': 2,
+        'confirmed_seats': 1,
+        'available_seats': 2,
+        'can_book': false,
+        'availability_status': 'bookings_disabled',
+        'booking_deadline_at': '2035-06-10T14:00:00Z',
+      })!.availabilityLabel(availableSeats: 2),
+      'Apartados no habilitados',
+    );
+    expect(
+      EmptyLegPublication.fromJson({
+        'available_seats': 2,
+        'availability_status': 'closed',
+        'booking_deadline_at': '2020-01-01T00:00:00Z',
+      })!.availabilityLabel(availableSeats: 2),
+      'Reservaciones cerradas',
+    );
+    expect(
+      EmptyLegPublication.fromJson({
+        'available_seats': null,
+      })!.availabilityLabel(),
+      'Disponibilidad no confirmada',
+    );
+    expect(
+      EmptyLegPublication.fromJson({
+        'available_seats': 0,
+        'can_book': false,
+      })!.availabilityLabel(availableSeats: 0),
+      'Disponibilidad no confirmada',
+    );
+    expect(
+      EmptyLegPublication.fromJson({
+        'available_seats': 0,
+        'can_book': false,
+        'availability_status': 'sold_out',
+        'booking_deadline_at': '2035-06-10T14:00:00Z',
+      })!.availabilityLabel(availableSeats: 0),
+      'Agotado',
+    );
+    final closing =
+        EmptyLegPublication.fromJson({
+          'available_seats': 2,
+          'can_book': true,
+          'availability_status': 'available',
+          'booking_deadline_at': '2035-06-10T14:00:00Z',
+        })!;
+    expect(closing.canBookAt(DateTime.utc(2035, 6, 10, 13, 59)), isTrue);
+    expect(closing.canBookAt(DateTime.utc(2035, 6, 10, 14)), isFalse);
+    expect(
+      closing.availabilityLabel(
+        availableSeats: 2,
+        now: DateTime.utc(2035, 6, 10, 14),
+      ),
+      'Reservaciones cerradas',
+    );
     expect(emptyLegMoney(85000, 'USD'), '850.00 USD');
     expect(emptyLegMoney(245000, 'MXN'), '2,450.00 MXN');
     expect(emptyLegMoney(123, 'XYZ'), contains('unidades menores'));
     expect(
       emptyLegDate(leg.departure, leg.origin!.timezone),
-      contains('10:00 · America/Mexico_City'),
+      contains('10:00 · GMT-06:00 · America/Mexico_City'),
     );
     expect(
       emptyLegDate(leg.arrival, leg.destination!.timezone),
-      contains('12:30 · America/Cancun'),
+      contains('12:30 · GMT-05:00 · America/Cancun'),
     );
-    expect(emptyLegDate(leg.arrival, 'inválida'), contains('17:30 · UTC'));
+    expect(
+      emptyLegDate(leg.arrival, 'inválida'),
+      contains('17:30 · GMT+00:00 · UTC'),
+    );
     final partial =
         EmptyLeg.fromJson({
           'id': '2',
@@ -266,6 +337,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Asientos ofrecidos · 3'), findsOneWidget);
+    expect(find.text('Asientos disponibles · 3'), findsOneWidget);
+    expect(find.text('Apartados no habilitados'), findsOneWidget);
+    expect(find.text('Agotado'), findsNothing);
     expect(find.text('2,450.00 MXN por asiento'), findsOneWidget);
     await tester.ensureVisible(find.text('Ver vuelo'));
     await tester.pumpAndSettle();

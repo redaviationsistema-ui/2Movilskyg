@@ -15,12 +15,21 @@ String emptyLegDate(DateTime? instant, String? zone) {
     }
     try {
       final local = tz.TZDateTime.from(instant, tz.getLocation(zone));
-      return '${_date.format(local)} · $zone';
+      return '${_date.format(local)} · ${_gmtOffset(local.timeZoneOffset)} · $zone';
     } on tz.LocationNotFoundException {
       // The catalog may contain missing or legacy zone labels.
     }
   }
-  return '${_date.format(instant.toUtc())} · UTC';
+  return '${_date.format(instant.toUtc())} · GMT+00:00 · UTC';
+}
+
+String _gmtOffset(Duration offset) {
+  final minutes = offset.inMinutes;
+  final sign = minutes < 0 ? '-' : '+';
+  final absolute = minutes.abs();
+  final hoursText = (absolute ~/ 60).toString().padLeft(2, '0');
+  final minutesText = (absolute % 60).toString().padLeft(2, '0');
+  return 'GMT$sign$hoursText:$minutesText';
 }
 
 String emptyLegMoney(int? minor, String? currency) {

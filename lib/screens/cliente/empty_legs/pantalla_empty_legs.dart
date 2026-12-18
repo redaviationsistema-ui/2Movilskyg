@@ -431,6 +431,9 @@ class _FlightCard extends StatelessWidget {
     final inventory = publication?.inventory;
     final available = inventory?.available;
     final canBook = inventory?.canBook == true && (available ?? 0) > 0;
+    final availabilityLabel =
+        publication?.availabilityLabel(availableSeats: available) ??
+        'Disponibilidad no confirmada';
     String city(EmptyLegAirport? airport) =>
         airport?.city ?? airport?.name ?? 'Ciudad no disponible';
     String code(EmptyLegAirport? airport) =>
@@ -440,13 +443,25 @@ class _FlightCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 7,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Expanded(child: EmptyLegEyebrow('Vuelo disponible')),
+              const EmptyLegEyebrow('Vuelo disponible'),
               if (available != null)
                 EmptyLegStatusBadge(
-                  label: canBook ? '$available lugares' : 'Agotado',
-                  positive: canBook,
+                  label: availabilityLabel,
+                  positive:
+                      publication?.availabilityStatus == 'sold_out'
+                          ? false
+                          : canBook
+                          ? true
+                          : null,
+                ),
+              if (available == null)
+                const EmptyLegStatusBadge(
+                  label: 'Disponibilidad no confirmada',
                 ),
             ],
           ),
@@ -499,6 +514,13 @@ class _FlightCard extends StatelessWidget {
                     ),
                   ),
                   Text(
+                    'Asientos disponibles · ${available ?? '—'}',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
                     'Anticipo ${publication?.depositPercent == null ? '—' : '${publication!.depositPercent}%'}',
                     style: TextStyle(
                       color: palette.textSecondary,
@@ -517,16 +539,6 @@ class _FlightCard extends StatelessWidget {
                   'Cierre · ${emptyLegDate(publication?.deadline, leg.origin?.timezone)}',
             ),
           ],
-          if (available != null &&
-              available > 0 &&
-              publication?.inventory.canBook == false)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Apartados no disponibles',
-                style: TextStyle(color: palette.textSecondary),
-              ),
-            ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
