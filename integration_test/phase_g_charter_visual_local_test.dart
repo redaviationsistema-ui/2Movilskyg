@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -16,6 +15,7 @@ import 'package:red_sky/providers/proveedor_reservaciones.dart';
 import 'package:red_sky/screens/cliente/views/pantalla_contrato_cliente.dart';
 import 'package:red_sky/screens/cliente/views/pantalla_historial_cliente.dart';
 import 'package:red_sky/screens/cliente/views/pantalla_pago_cliente.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _email = String.fromEnvironment('PHASE_G_CLIENT_EMAIL');
 const _password = String.fromEnvironment('PHASE_G_CLIENT_PASSWORD');
@@ -107,6 +107,8 @@ void main() {
       showBackButton: false,
     )));
     await capture('phase-g-charter-financial-authorization-blocked', find.text('Pago reembolsado'));
+    expect(find.text('Pago verificado'), findsNothing);
+    expect(find.text('Pago con Stripe'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Resumen financiero oficial'),
       300,
@@ -127,8 +129,18 @@ void main() {
     debugPrint('PHASE_G_SCREEN_READY:phase-g-charter-refund-financial-summary');
     await Future<void>.delayed(const Duration(seconds: 3));
 
+    SharedPreferences.setMockInitialValues({
+      'client_flights_guide_completed_v1': true,
+    });
     await tester.pumpWidget(shell(const ClientHistoryScreen(showBackButton: false)));
+    await tester.pump(const Duration(seconds: 2));
     await capture('phase-g-charter-history', find.text('Tus vuelos'));
+    final refundedHistoryRow = provider.flightRequests.firstWhere(
+      (row) => '${row['reservation_id'] ?? ''}' == _reservationId,
+    );
+    expect(refundedHistoryRow['financial_status'], 'refunded');
+    expect(find.text('PAGO REEMBOLSADO'), findsWidgets);
+    expect(find.text('PAGO CONFIRMADO'), findsNothing);
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

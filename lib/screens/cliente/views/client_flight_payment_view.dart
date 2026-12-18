@@ -174,6 +174,8 @@ class _PaymentHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final badgeColor =
+        confirmed ? const Color(0xFF30D158) : const Color(0xFFD7B05C);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -217,10 +219,10 @@ class _PaymentHeader extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFF30D158).withValues(alpha: .09),
+                color: badgeColor.withValues(alpha: .09),
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
-                  color: const Color(0xFF30D158).withValues(alpha: .34),
+                  color: badgeColor.withValues(alpha: .34),
                 ),
               ),
               child: Row(
@@ -230,14 +232,14 @@ class _PaymentHeader extends StatelessWidget {
                     confirmed
                         ? Icons.check_circle_rounded
                         : Icons.verified_user_outlined,
-                    color: const Color(0xFF30D158),
+                    color: badgeColor,
                     size: 15,
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    confirmed ? 'Pago verificado' : 'Stripe Verified',
-                    style: const TextStyle(
-                      color: Color(0xFF30D158),
+                    confirmed ? 'Pago verificado' : 'Pago con Stripe',
+                    style: TextStyle(
+                      color: badgeColor,
                       fontSize: 9.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -607,13 +609,20 @@ class _StripeSecurityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final refunded = status.trim().toLowerCase() == 'pago reembolsado';
+    final statusColor =
+        confirmed
+            ? const Color(0xFF30D158)
+            : refunded
+            ? Colors.white54
+            : const Color(0xFFD7B05C);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: const Color(0xFF101C2D),
         borderRadius: BorderRadius.circular(26),
         border: Border.all(
-          color: const Color(0xFF30D158).withValues(alpha: .18),
+          color: statusColor.withValues(alpha: .18),
         ),
       ),
       child: Row(
@@ -624,7 +633,7 @@ class _StripeSecurityCard extends StatelessWidget {
             height: 48,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xFF30D158).withValues(alpha: .1),
+              color: statusColor.withValues(alpha: .1),
             ),
             child:
                 busy
@@ -639,7 +648,7 @@ class _StripeSecurityCard extends StatelessWidget {
                       confirmed
                           ? Icons.check_circle_rounded
                           : Icons.shield_outlined,
-                      color: const Color(0xFF30D158),
+                      color: statusColor,
                       size: 25,
                     ),
           ),
@@ -671,8 +680,8 @@ class _StripeSecurityCard extends StatelessWidget {
                   status,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF30D158),
+                  style: TextStyle(
+                    color: statusColor,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),

@@ -4837,6 +4837,7 @@ _WorkflowMeta _statusMeta(Map<String, dynamic> request) {
     label: _backendWorkflowLabel(request, workflowId),
     nextAction: _backendNextStep(request, workflowId),
     progress: _backendProgress(request, workflowId),
+    toneOverride: _isFinanciallyRefunded(request) ? _WorkflowTone.pending : null,
   );
 }
 
@@ -4854,8 +4855,9 @@ _WorkflowMeta _metaFromBackendStage(
   required String label,
   required String nextAction,
   required int progress,
+  _WorkflowTone? toneOverride,
 }) {
-  final tone = _toneForStage(workflowId);
+  final tone = toneOverride ?? _toneForStage(workflowId);
   final activeStep = _activeStepForStage(workflowId);
   final isClosed = const [
     'completed',
@@ -4911,6 +4913,9 @@ _WorkflowMeta _metaFromBackendStage(
 }
 
 String _backendWorkflowLabel(Map<String, dynamic> request, String workflowId) {
+  final financialStatus = _clientFinancialStatus(request);
+  if (financialStatus == 'refunded') return 'Pago reembolsado';
+  if (financialStatus == 'partially_refunded') return 'Reembolso parcial';
   if (workflowId == 'tracking_live') {
     return 'Seguimiento operativo activo';
   }
@@ -4932,6 +4937,26 @@ String _backendWorkflowLabel(Map<String, dynamic> request, String workflowId) {
   }
 
   return clientWorkflowLabelForStage(workflowId, fallback: 'Reserva');
+}
+
+bool _isFinanciallyRefunded(Map<String, dynamic> request) =>
+    const {'refunded', 'partially_refunded'}.contains(
+      _clientFinancialStatus(request),
+    );
+
+String _clientFinancialStatus(Map<String, dynamic> request) {
+  final reservation =
+      request['reservation'] is Map
+          ? Map<String, dynamic>.from(request['reservation'] as Map)
+          : const <String, dynamic>{};
+  return normalizeClientWorkflowValue(
+    _firstText([
+      request['financial_status'],
+      request['refund_status'],
+      reservation['financial_status'],
+      reservation['refund_status'],
+    ]),
+  );
 }
 
 String _backendNextStep(Map<String, dynamic> request, String workflowId) {

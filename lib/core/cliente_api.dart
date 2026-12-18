@@ -418,8 +418,8 @@ class ApiClient {
       throw const ApiException('La notificacion no contiene reservation_id.');
     }
     return getFirstAvailable([
-      '/client/reservations/$normalizedId',
       '/cliente/reservas/$normalizedId',
+      '/client/reservations/$normalizedId',
     ], authenticated: true);
   }
 

@@ -689,6 +689,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     final passengerCount = (widget.request['passengers'] ?? '1').toString();
     final reservationPaymentConfirmed =
         !widget.commercialAccessMode &&
+        !_reservationRefunded &&
         _requestIndicatesPaymentConfirmed(widget.request);
     final reservationPaymentPending =
         !widget.commercialAccessMode &&
@@ -1291,6 +1292,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool get _reservationPaymentConfirmed =>
       !widget.commercialAccessMode &&
+      !_reservationRefunded &&
       _requestIndicatesPaymentConfirmed(widget.request);
 
   bool get _reservationPaymentPending =>
