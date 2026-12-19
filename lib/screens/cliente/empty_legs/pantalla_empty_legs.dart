@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/aeropuerto.dart';
+import '../../../core/app_theme.dart';
 import '../../../models/empty_legs/empty_leg.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
 import '../../../models/empty_legs/empty_leg_reschedule_proposal.dart';
@@ -30,30 +31,56 @@ class EmptyLegHomeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final account = context.select<AuthProvider, String?>(_clientId);
     if (account == null) return const SizedBox.shrink();
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.flight_takeoff, color: ClientThemeColors.accent),
-          const SizedBox(height: 8),
-          const Text('Empty Legs', style: _title),
-          const SizedBox(height: 4),
-          const Text('Descubre vuelos privados publicados por asiento.'),
-          const SizedBox(height: 8),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: ClientThemeColors.accent,
-            ),
-            onPressed:
-                () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    settings: const RouteSettings(name: '/cliente/empty-legs'),
-                    builder: (_) => const EmptyLegCatalogScreen(),
+    return Theme(
+      data: AppTheme.darkTheme,
+      child: _Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.flight_takeoff,
+                  color: ClientThemeColors.accent,
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Empty Legs',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-            child: const Text('Explorar vuelos'),
-          ),
-        ],
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: ClientThemeColors.accent,
+                  ),
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  onPressed:
+                      () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          settings: const RouteSettings(
+                            name: '/cliente/empty-legs',
+                          ),
+                          builder: (_) => const EmptyLegCatalogScreen(),
+                        ),
+                      ),
+                  label: const Text('Explorar vuelos'),
+                ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 34, top: 3),
+              child: Text(
+                'Descubre vuelos privados publicados por asiento.',
+                style: TextStyle(color: ClientThemeColors.muted, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -122,9 +149,12 @@ class _EmptyLegCatalogScreenState extends State<EmptyLegCatalogScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       builder:
-          (_) => ChangeNotifierProvider.value(
-            value: _state,
-            child: _FilterSheet(account: account),
+          (_) => Theme(
+            data: AppTheme.darkTheme,
+            child: ChangeNotifierProvider.value(
+              value: _state,
+              child: _FilterSheet(account: account),
+            ),
           ),
     );
     if (!mounted || filters == null || _clientId(_auth) != account) return;
@@ -167,21 +197,18 @@ class _EmptyLegCatalogScreenState extends State<EmptyLegCatalogScreen> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(16),
                         children: [
-                          _CatalogHero(
-                            count:
-                                state.loading && legs.isEmpty
-                                    ? null
-                                    : legs.length,
-                            isFiltered:
-                                state.origin != null ||
-                                state.destination != null,
-                          ),
-                          const SizedBox(height: 16),
                           Wrap(
                             spacing: 8,
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              if (!state.loading || legs.isNotEmpty)
+                                Text(
+                                  '${legs.length} ${legs.length == 1 ? 'vuelo disponible' : 'vuelos disponibles'}',
+                                  style: TextStyle(
+                                    color: context.clientPalette.textSecondary,
+                                  ),
+                                ),
                               OutlinedButton.icon(
                                 onPressed: _showFilters,
                                 icon: const Icon(Icons.tune),
@@ -465,7 +492,7 @@ class _FlightCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           EmptyLegRouteBanner(
             compact: true,
             originCode: code(leg.origin),
@@ -507,14 +534,7 @@ class _FlightCard extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   Text(
-                    'Asientos ofrecidos · ${publication?.offeredSeats ?? '—'}',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  Text(
-                    'Asientos disponibles · ${available ?? '—'}',
+                    'Lugares disponibles · ${available ?? '—'}',
                     style: TextStyle(
                       color: palette.textSecondary,
                       fontSize: 12,
@@ -584,60 +604,31 @@ class _FlightDetail extends StatelessWidget {
                       destinationCity: city(leg.destination),
                     ),
                     const SizedBox(height: 13),
-                    Text(
-                      '${emptyLegDate(leg.departure, leg.origin?.timezone)}${leg.duration == null ? '' : '  ·  ${emptyLegDuration(leg.duration)}'}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      'Llegada · ${emptyLegDate(leg.arrival, leg.destination?.timezone)}',
-                      style: TextStyle(
-                        color: context.clientPalette.textSecondary,
-                      ),
-                    ),
+                    _FlightTimes(leg: leg),
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              _AircraftDetail(leg: leg),
               const SizedBox(height: 12),
               _Panel(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const EmptyLegEyebrow('Aeronave'),
-                    const SizedBox(height: 7),
-                    Text(
-                      leg.aircraft?.model ?? 'Información no disponible',
-                      style: _title,
-                    ),
-                    if (leg.aircraft?.category case final String category)
-                      Text(
-                        category,
-                        style: TextStyle(
-                          color: context.clientPalette.textSecondary,
-                        ),
-                      ),
-                    if (leg.aircraft?.capacity case final int capacity)
-                      Text('Capacidad · $capacity pasajeros'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              _Panel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const EmptyLegEyebrow('Información comercial'),
+                    const EmptyLegEyebrow('Tu vuelo'),
                     const SizedBox(height: 5),
                     _Fact(
-                      'Precio por asiento',
+                      'Precio por pasajero',
                       emptyLegMoney(
                         publication?.priceMinor,
                         publication?.currency,
                       ),
                     ),
                     _Fact(
-                      'Asientos ofrecidos',
-                      publication?.offeredSeats?.toString() ?? '—',
+                      'Lugares disponibles',
+                      publication?.inventory.available == null
+                          ? '—'
+                          : '${publication!.inventory.available}',
                     ),
                     _Fact(
                       'Anticipo',
@@ -646,7 +637,7 @@ class _FlightDetail extends StatelessWidget {
                           : '${publication!.depositPercent}%',
                     ),
                     _Fact(
-                      'Anticipo estimado por asiento',
+                      'Anticipo para reservar',
                       emptyLegMoney(
                         publication?.estimatedDeposit,
                         publication?.currency,
@@ -656,7 +647,6 @@ class _FlightDetail extends StatelessWidget {
                       'Cierre de reservaciones',
                       emptyLegDate(publication?.deadline, leg.origin?.timezone),
                     ),
-                    _InventorySummary(publication: publication),
                   ],
                 ),
               ),
@@ -675,10 +665,129 @@ class _FlightDetail extends StatelessWidget {
   }
 }
 
+class _FlightTimes extends StatelessWidget {
+  const _FlightTimes({required this.leg});
+  final EmptyLeg leg;
+
+  @override
+  Widget build(BuildContext context) {
+    final dep = leg.departure;
+    final arr = leg.arrival;
+    final start = emptyLegDate(dep, leg.origin?.timezone);
+    final end = emptyLegDate(arr, leg.destination?.timezone);
+    final otherDate =
+        dep != null &&
+        arr != null &&
+        (dep.year != arr.year || dep.month != arr.month || dep.day != arr.day);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _timeFact('Salida', start, context)),
+            const Icon(
+              Icons.flight_rounded,
+              color: ClientThemeColors.accent,
+              size: 18,
+            ),
+            Expanded(
+              child: _timeFact(
+                'Llegada${otherDate ? ' · otro día' : ''}',
+                end,
+                context,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          'Duración ${emptyLegDuration(leg.duration)} · Hora local de cada aeropuerto',
+          style: TextStyle(
+            fontSize: 11,
+            color: context.clientPalette.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _timeFact(String label, String value, BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          color: context.clientPalette.textSecondary,
+        ),
+      ),
+      Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+    ],
+  );
+}
+
+class _AircraftDetail extends StatelessWidget {
+  const _AircraftDetail({required this.leg});
+  final EmptyLeg leg;
+  @override
+  Widget build(BuildContext context) => _Panel(
+    padding: const EdgeInsets.all(13),
+    child: Row(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: context.clientPalette.surfaceSoft,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(
+            Icons.flight_rounded,
+            color: context.clientPalette.accent,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                leg.aircraft?.model ?? 'Aeronave',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              if (leg.aircraft?.category case final String category)
+                Text(
+                  _aircraftCategory(category),
+                  style: TextStyle(color: context.clientPalette.textSecondary),
+                ),
+              if (leg.aircraft?.capacity case final int capacity)
+                Text(
+                  'Hasta $capacity pasajeros',
+                  style: TextStyle(
+                    color: context.clientPalette.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+String _aircraftCategory(String value) => switch (value.toLowerCase()) {
+  'mid jet' || 'mid_jet' => 'Jet ejecutivo mediano',
+  'light jet' || 'light_jet' => 'Jet ligero',
+  'heavy jet' || 'heavy_jet' => 'Jet ejecutivo grande',
+  _ => value,
+};
+
 class _Fact extends StatelessWidget {
-  const _Fact(this.label, this.value);
+  const _Fact(this.label, this.value, {this.valueColor});
   final String label;
   final String value;
+  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -690,18 +799,26 @@ class _Fact extends StatelessWidget {
           label,
           style: TextStyle(color: context.clientPalette.textSecondary),
         ),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: valueColor ?? context.clientPalette.textPrimary,
+          ),
+        ),
       ],
     ),
   );
 }
 
 class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
+  const _Panel({required this.child, this.padding});
   final Widget child;
+  final EdgeInsetsGeometry? padding;
 
   @override
   Widget build(BuildContext context) => EmptyLegPanel(
+    padding: padding,
     child: DefaultTextStyle.merge(
       style: TextStyle(color: context.clientPalette.textPrimary),
       child: child,
@@ -752,20 +869,19 @@ class _Shell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    final parentTheme = Theme.of(context);
+    final parentTheme = AppTheme.darkTheme;
     return Theme(
       data: parentTheme.copyWith(
-        scaffoldBackgroundColor: colors.background,
+        scaffoldBackgroundColor: ClientThemeColors.bg,
         appBarTheme: parentTheme.appBarTheme.copyWith(
-          backgroundColor: colors.background,
-          foregroundColor: colors.textPrimary,
+          backgroundColor: ClientThemeColors.bg,
+          foregroundColor: ClientThemeColors.text,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
       ),
       child: Scaffold(
-        backgroundColor: colors.background,
+        backgroundColor: ClientThemeColors.bg,
         appBar: AppBar(
           title: Text(title),
           actions: [if (action != null) action!],
@@ -776,73 +892,12 @@ class _Shell extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: colors.appGradient,
+                colors: ClientThemeColors.appGradient,
               ),
             ),
             child: child,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _CatalogHero extends StatelessWidget {
-  const _CatalogHero({required this.count, required this.isFiltered});
-  final int? count;
-  final bool isFiltered;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.clientPalette;
-    return Container(
-      padding: const EdgeInsets.all(21),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: palette.heroGradient),
-        borderRadius: BorderRadius.circular(25),
-        border: Border.all(color: palette.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: .16),
-            blurRadius: 25,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              Icon(Icons.flight_takeoff_rounded, color: palette.accent),
-              const EmptyLegEyebrow('Sky Group · vuelos privados'),
-            ],
-          ),
-          const SizedBox(height: 13),
-          Text(
-            'Tu próximo vuelo,\ncon una ruta extraordinaria.',
-            style: TextStyle(
-              color: palette.heroTextPrimary,
-              fontSize: 23,
-              height: 1.13,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            isFiltered
-                ? 'Resultados para tus aeropuertos seleccionados.'
-                : 'Lugares disponibles en vuelos de reposicionamiento seleccionados.',
-            style: TextStyle(color: palette.heroTextSecondary, height: 1.35),
-          ),
-          const SizedBox(height: 15),
-          if (count != null)
-            EmptyLegStatusBadge(
-              label: '$count ${count == 1 ? 'vuelo' : 'vuelos'} en esta página',
-            ),
-        ],
       ),
     );
   }
@@ -876,71 +931,6 @@ class _InfoPill extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: palette.textSecondary),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InventorySummary extends StatelessWidget {
-  const _InventorySummary({required this.publication});
-  final EmptyLegPublication? publication;
-
-  @override
-  Widget build(BuildContext context) {
-    final value = publication;
-    if (value == null) return const SizedBox.shrink();
-    final inventory = value.inventory;
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const EmptyLegEyebrow('Inventario'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _InventoryPill('Ofrecidos', value.offeredSeats),
-              _InventoryPill('Apartados', inventory.held),
-              _InventoryPill('Confirmados', inventory.confirmed),
-              _InventoryPill('Disponibles', inventory.available),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InventoryPill extends StatelessWidget {
-  const _InventoryPill(this.label, this.value);
-  final String label;
-  final int? value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: colors.surfaceSoft,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: colors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(color: colors.textSecondary, fontSize: 10),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value?.toString() ?? '—',
-            style: const TextStyle(fontWeight: FontWeight.w900),
           ),
         ],
       ),

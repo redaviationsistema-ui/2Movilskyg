@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/empty_legs/empty_leg_payment.dart';
+import '../../../core/app_theme.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_pagos_empty_legs.dart';
 import '../tema_cliente.dart';
@@ -76,23 +77,22 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     final availability = state.availability;
     final active = state.currentPayment ?? availability?.activeAttempt;
     final canPay = authAccount == widget.account;
-    final palette = context.clientPalette;
-    final theme = Theme.of(context);
+    final theme = AppTheme.darkTheme;
 
     return Theme(
       data: theme.copyWith(
         appBarTheme: theme.appBarTheme.copyWith(
-          backgroundColor: palette.background,
-          foregroundColor: palette.textPrimary,
+          backgroundColor: ClientThemeColors.bg,
+          foregroundColor: ClientThemeColors.text,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
-        scaffoldBackgroundColor: palette.background,
+        scaffoldBackgroundColor: ClientThemeColors.bg,
       ),
       child: Scaffold(
-        backgroundColor: palette.background,
+        backgroundColor: ClientThemeColors.bg,
         appBar: AppBar(
-          title: const Text('Pagos Empty Legs'),
+          title: const Text('Pago de tu viaje'),
           actions: [
             IconButton(
               tooltip: 'Actualizar estado',
@@ -125,10 +125,57 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                           ),
                         if (state.statusMessage case final String message)
                           _PaymentNotice(text: message),
-                        if (!state.paymentsEnabled)
+                        if (state.bookingSnapshot case final booking?)
+                          _PaymentCard(
+                            title: 'Resumen de tu viaje',
+                            children: [
+                              _PaymentRow(
+                                'Ruta',
+                                '${booking.leg?.origin?.city ?? booking.leg?.origin?.name ?? '—'} → ${booking.leg?.destination?.city ?? booking.leg?.destination?.name ?? '—'}',
+                              ),
+                              if (booking.leg?.departure case final departure?)
+                                _PaymentRow(
+                                  'Fecha',
+                                  DateFormat(
+                                    'd MMM y · HH:mm',
+                                    'es_MX',
+                                  ).format(departure.toLocal()),
+                                ),
+                              _PaymentRow(
+                                'Aeronave',
+                                booking.leg?.aircraft?.model ?? '—',
+                              ),
+                              _PaymentRow(
+                                'Pasajeros',
+                                booking.quantity.toString(),
+                              ),
+                              _PaymentRow(
+                                'Precio por pasajero',
+                                emptyLegPaymentAmount(
+                                  booking.amounts.unit,
+                                  booking.amounts.currency,
+                                ),
+                              ),
+                              _PaymentRow(
+                                'Anticipo requerido · ${booking.amounts.depositPercent}%',
+                                emptyLegPaymentAmount(
+                                  booking.amounts.deposit,
+                                  booking.amounts.currency,
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (availability != null && !state.paymentsEnabled)
                           const _PaymentNotice(
                             text:
-                                'Los pagos móviles están deshabilitados en esta compilación.',
+                                'El pago en línea no está disponible por el momento.',
+                          ),
+                        if (availability != null &&
+                            state.paymentsEnabled &&
+                            !state.paymentSheetConfigured)
+                          const _PaymentNotice(
+                            text:
+                                'El pago de prueba no está configurado para este entorno.',
                           ),
                         if (availability != null) ...[
                           _PaymentCard(
@@ -201,16 +248,21 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                             ),
                           if (availability.actions.isNotEmpty && active == null)
                             _PaymentCard(
-                              title: 'Selecciona un pago autorizado',
+                              title: 'Método de pago · Stripe',
                               children: [
+                                const Text(
+                                  'Elige un importe autorizado por el servidor. Stripe mostrará los métodos disponibles para esta cuenta.',
+                                ),
                                 for (final entry
                                     in availability.actions.entries)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 8),
-                                    child: OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: palette.textPrimary,
-                                        side: BorderSide(color: palette.accent),
+                                    child: FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor:
+                                            ClientThemeColors.accent,
+                                        foregroundColor:
+                                            ClientThemeColors.textOnAccent,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 14,
                                           vertical: 14,
@@ -220,29 +272,17 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                                           state.busy ||
                                                   !availability
                                                       .passengersComplete ||
-                                                  !state.paymentsEnabled
+                                                  !state.paymentSheetConfigured
                                               ? null
                                               : () => state.pay(
                                                 widget.bookingId,
                                                 entry.key,
                                               ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              _purposeLabel(entry.key),
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          Text(
-                                            emptyLegPaymentAmount(
-                                              entry.value.amountMinor,
-                                              availability.currency,
-                                            ),
-                                          ),
-                                        ],
+                                      icon: const Icon(
+                                        Icons.lock_outline_rounded,
+                                      ),
+                                      label: Text(
+                                        'Pagar ${emptyLegPaymentAmount(entry.value.amountMinor, availability.currency)} · ${_purposeLabel(entry.key)}',
                                       ),
                                     ),
                                   ),
@@ -364,10 +404,18 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                         _PaymentCard(
                           title: 'Historial de pagos y devoluciones',
                           children: [
-                            if (state.history?.payments.isEmpty != false)
+                            if (state.historyErrorMessage
+                                case final String historyError)
+                              Text(historyError)
+                            else if (state.history != null &&
+                                state.history!.payments.isEmpty)
                               const Text(
-                                'No hay intentos financieros registrados.',
+                                'Todavía no has realizado ningún pago.',
                               ),
+                            if (state.history == null &&
+                                state.historyErrorMessage == null &&
+                                state.busy)
+                              const LinearProgressIndicator(),
                             for (final payment
                                 in state.history?.payments ?? const [])
                               _PaymentHistoryRow(payment: payment),

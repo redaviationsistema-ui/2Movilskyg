@@ -17,11 +17,9 @@ class EmptyLegPaymentRuntime {
   });
 
   static const fromBuild = EmptyLegPaymentRuntime(
-    enabled: bool.fromEnvironment(
-      'EMPTY_LEG_PAYMENTS_ENABLED',
-      defaultValue: false,
-    ),
-    publishableKey: String.fromEnvironment('STRIPE_PUBLISHABLE_KEY'),
+    // Payment authorization and the matching public key come from Laravel.
+    enabled: true,
+    publishableKey: '',
     appEnvironment: String.fromEnvironment(
       'APP_ENV',
       defaultValue: kReleaseMode ? 'production' : 'development',
@@ -36,7 +34,7 @@ class EmptyLegPaymentRuntime {
     final host = apiHost?.toLowerCase() ?? '';
     return enabled &&
         appEnvironment.toLowerCase() != 'production' &&
-        publishableKey.startsWith('pk_test_') &&
+        RegExp(r'^pk_test_[A-Za-z0-9]+$').hasMatch(publishableKey) &&
         host != 'uber-aviones.onrender.com';
   }
 }
@@ -130,9 +128,10 @@ class EmptyLegPaymentService implements EmptyLegPaymentApi {
     }
     return EmptyLegPaymentCreateResult(
       payment: EmptyLegPaymentAttempt.fromJson(rawPayment),
-      clientSecret: response['client_secret'] is String
-          ? response['client_secret'] as String
-          : null,
+      clientSecret:
+          response['client_secret'] is String
+              ? response['client_secret'] as String
+              : null,
     );
   }
 

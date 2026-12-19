@@ -17,22 +17,39 @@ abstract interface class EmptyLegPaymentSheet {
 }
 
 class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
+  static String? _configuredPublishableKey;
+  static bool _presenting = false;
+
   @override
   Future<bool> present({
     required String publishableKey,
     required String clientSecret,
   }) async {
+    if (!RegExp(r'^pk_test_[A-Za-z0-9]+$').hasMatch(publishableKey)) {
+      throw const EmptyLegPaymentSheetException(
+        'La clave pública de Stripe no es válida para este ambiente.',
+      );
+    }
+    if (_presenting) {
+      throw const EmptyLegPaymentSheetException(
+        'Ya hay un pago abierto en Stripe. Espera a que termine antes de continuar.',
+      );
+    }
+    _presenting = true;
     try {
-      Stripe.publishableKey = publishableKey;
-      Stripe.urlScheme = 'redsky';
-      await Stripe.instance.applySettings();
+      if (_configuredPublishableKey != publishableKey) {
+        Stripe.publishableKey = publishableKey;
+        Stripe.urlScheme = 'redsky';
+        await Stripe.instance.applySettings();
+        _configuredPublishableKey = publishableKey;
+      }
       await Stripe.instance.initPaymentSheet(
         paymentSheetParameters: SetupPaymentSheetParameters(
           paymentIntentClientSecret: clientSecret,
           merchantDisplayName: 'Red Sky',
           returnURL: 'redsky://cliente/empty-leg-payment',
           allowsDelayedPaymentMethods: false,
-          style: ThemeMode.light,
+          style: ThemeMode.dark,
         ),
       );
       await Stripe.instance.presentPaymentSheet();
@@ -46,6 +63,8 @@ class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
       throw const EmptyLegPaymentSheetException(
         'No pudimos abrir Stripe. Estamos verificando el intento con el servidor.',
       );
+    } finally {
+      _presenting = false;
     }
   }
 }
@@ -83,14 +102,23 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   EmptyLegPaymentHistory? history;
   EmptyLegPaymentAttempt? currentPayment;
   EmptyLegBooking? confirmedBooking;
+  EmptyLegBooking? bookingSnapshot;
   bool recoverableActiveAttempt = false;
+  bool availabilityFresh = false;
   String? errorMessage;
+  String? historyErrorMessage;
   String? statusMessage;
 
   bool get busy => _busy;
   String? get account => _account;
-  bool get paymentsEnabled => _runtime.enabled;
-  bool get canRecoverPayment => _runtimeWithApiHost().allowsTestPayments;
+  bool get paymentsEnabled => availability?.paymentsEnabled == true;
+  bool get paymentSheetConfigured =>
+      availabilityFresh &&
+      availability?.paymentsAvailable == true &&
+      _runtimeWithApiHost().allowsTestPayments;
+  bool get canRecoverPayment =>
+      availability?.paymentsEnabled == true &&
+      _runtimeWithApiHost().allowsTestPayments;
   String? get financialReviewCode =>
       currentPayment?.failureCode == 'creation_outcome_uncertain'
           ? currentPayment?.failureCode
@@ -120,11 +148,14 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     _busy = false;
     _bookingId = null;
     availability = null;
+    availabilityFresh = false;
     history = null;
     currentPayment = null;
     confirmedBooking = null;
+    bookingSnapshot = null;
     recoverableActiveAttempt = false;
     errorMessage = statusMessage = null;
+    historyErrorMessage = null;
     notifyListeners();
   }
 
@@ -137,16 +168,41 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     final epoch = _epoch;
     _bookingId = bookingId;
     _busy = true;
+    availabilityFresh = false;
     errorMessage = null;
+    historyErrorMessage = null;
     notifyListeners();
     try {
-      final values = await Future.wait([
-        _service.availability(bookingId),
-        _service.history(bookingId),
-      ]);
+      final availabilityFuture = _service.availability(bookingId);
+      final historyFuture = _service.history(bookingId);
+      final bookingFuture = _service.booking(bookingId);
+      EmptyLegPaymentAvailability? freshAvailability;
+      try {
+        freshAvailability = await availabilityFuture;
+      } catch (failure) {
+        if (_current(epoch, account)) errorMessage = _safeError(failure);
+      }
+      try {
+        final freshBooking = await bookingFuture;
+        if (_current(epoch, account)) bookingSnapshot = freshBooking;
+      } catch (_) {
+        // Financial availability remains useful if the itinerary endpoint fails.
+      }
+      try {
+        final freshHistory = await historyFuture;
+        if (_current(epoch, account)) {
+          history = freshHistory;
+          historyErrorMessage = null;
+        }
+      } catch (failure) {
+        if (_current(epoch, account)) {
+          historyErrorMessage = _safeError(failure);
+        }
+      }
       if (!_current(epoch, account)) return;
-      availability = values[0] as EmptyLegPaymentAvailability;
-      history = values[1] as EmptyLegPaymentHistory;
+      if (freshAvailability == null) return;
+      availability = freshAvailability;
+      availabilityFresh = true;
       final active = availability!.activeAttempt;
       currentPayment = active;
       recoverableActiveAttempt = false;
@@ -181,20 +237,22 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     }
     final epoch = _epoch;
     _busy = true;
+    availabilityFresh = false;
     errorMessage = null;
     statusMessage = null;
     confirmedBooking = null;
     notifyListeners();
     try {
-      final runtime = _runtimeWithApiHost();
-      if (!runtime.allowsTestPayments) {
-        throw const EmptyLegPaymentSheetException(
-          'Los pagos móviles están deshabilitados en este ambiente.',
-        );
-      }
       final fresh = await _service.availability(bookingId);
       if (!_current(epoch, account)) return;
       availability = fresh;
+      availabilityFresh = true;
+      final runtime = _runtimeWithApiHost();
+      if (!fresh.paymentsEnabled || !runtime.allowsTestPayments) {
+        throw const EmptyLegPaymentSheetException(
+          'Los pagos no están disponibles en este momento o su configuración no es válida.',
+        );
+      }
       if (!fresh.passengersComplete) {
         throw const EmptyLegPaymentSheetException(
           'Completa los pasajeros antes de pagar.',
@@ -314,22 +372,21 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   Future<void> recoverActiveAttempt(int bookingId) async {
     final account = _account;
     final known = availability?.activeAttempt;
-    if (account == null || _busy || _disposed || _bookingId != bookingId ||
-        known == null || known.status != 'requires_action') {
+    if (account == null ||
+        _busy ||
+        _disposed ||
+        _bookingId != bookingId ||
+        known == null ||
+        known.status != 'requires_action') {
       return;
     }
     final epoch = _epoch;
     _busy = true;
+    availabilityFresh = false;
     errorMessage = null;
     statusMessage = null;
     notifyListeners();
     try {
-      final runtime = _runtimeWithApiHost();
-      if (!runtime.allowsTestPayments) {
-        throw const EmptyLegPaymentSheetException(
-          'La recuperación de pagos está deshabilitada en este ambiente.',
-        );
-      }
       final booking = await _service.booking(bookingId);
       if (!_current(epoch, account)) return;
       if (booking.status != EmptyLegBookingStatus.held) {
@@ -339,8 +396,17 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       }
       final fresh = await _service.availability(bookingId);
       if (!_current(epoch, account)) return;
+      availability = fresh;
+      availabilityFresh = true;
+      final runtime = _runtimeWithApiHost();
+      if (!fresh.paymentsEnabled || !runtime.allowsTestPayments) {
+        throw const EmptyLegPaymentSheetException(
+          'La recuperación de pagos está deshabilitada o su configuración no es válida.',
+        );
+      }
       final active = fresh.activeAttempt;
-      if (active == null || active.id != known.id ||
+      if (active == null ||
+          active.id != known.id ||
           active.status != 'requires_action' ||
           fresh.financialStatus == 'review_required') {
         availability = fresh;
@@ -362,19 +428,26 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       if (!_current(epoch, account)) return;
       if (recovered.payment.id != active.id ||
           recovered.payment.status != 'requires_action') {
-        throw const FormatException('La información recibida no coincide con este intento de pago.');
+        throw const FormatException(
+          'La información recibida no coincide con este intento de pago.',
+        );
       }
       currentPayment = recovered.payment;
       final secret = recovered.clientSecret;
       if (secret == null || secret.isEmpty) {
-        statusMessage = 'No fue posible abrir la pantalla de pago. Consulta el estado antes de intentarlo de nuevo.';
+        statusMessage =
+            'No fue posible abrir la pantalla de pago. Consulta el estado antes de intentarlo de nuevo.';
         await _verify(bookingId, active.id, epoch, account);
         return;
       }
-      statusMessage = 'Se recuperó el mismo intento. Completa la autenticación para continuar.';
+      statusMessage =
+          'Se recuperó el mismo intento. Completa la autenticación para continuar.';
       notifyListeners();
       try {
-        await _sheet.present(publishableKey: runtime.publishableKey, clientSecret: secret);
+        await _sheet.present(
+          publishableKey: runtime.publishableKey,
+          clientSecret: secret,
+        );
       } on EmptyLegPaymentSheetException catch (failure) {
         statusMessage = failure.message;
       }
@@ -392,8 +465,8 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
 
   EmptyLegPaymentRuntime _runtimeWithApiHost() {
     return EmptyLegPaymentRuntime(
-      enabled: _runtime.enabled,
-      publishableKey: _runtime.publishableKey,
+      enabled: availability?.paymentsEnabled == true,
+      publishableKey: availability?.stripePublishableKey ?? '',
       appEnvironment: _runtime.appEnvironment,
       apiHost: _service.apiHost,
     );
@@ -468,8 +541,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       statusMessage =
           'El procesador recibió el pago, pero aún no se confirma la reservación.';
     } else {
-      statusMessage =
-          'La reservación sigue pendiente de confirmación.';
+      statusMessage = 'La reservación sigue pendiente de confirmación.';
     }
     availability = await _service.availability(bookingId);
     history = await _service.history(bookingId);

@@ -19,6 +19,10 @@ class EmptyLegPaymentAction {
 class EmptyLegPaymentAvailability {
   EmptyLegPaymentAvailability.fromJson(Map<String, dynamic> json)
     : bookingId = _paymentInt(json['booking_id']),
+      paymentsEnabled = json['payments_enabled'] == true,
+      paymentsAvailable = json['payments_available'] == true,
+      stripePublishableKey = _paymentString(json['stripe_publishable_key']),
+      depositMinor = _paymentInt(json['deposit_minor']),
       bookingStatus = _paymentString(
         json['booking_status'],
         fallback: 'unknown',
@@ -59,11 +63,18 @@ class EmptyLegPaymentAvailability {
               )
               : null;
 
-  final int bookingId, totalMinor, paidMinor, refundedMinor, outstandingMinor;
+  final int bookingId,
+      totalMinor,
+      depositMinor,
+      paidMinor,
+      refundedMinor,
+      outstandingMinor;
   final int? nextPaymentMinor;
   final int passengersRequired;
   final String bookingStatus, financialStatus, currency;
   final bool passengersComplete;
+  final bool paymentsEnabled, paymentsAvailable;
+  final String stripePublishableKey;
   final DateTime? expiresAt, balanceDueAt, serverTime;
   final Map<String, EmptyLegPaymentAction> actions;
   final List<String> unavailableReasons;

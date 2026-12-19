@@ -190,7 +190,7 @@ class _BookingOfferState extends State<_BookingOffer> {
                 BigInt.from(100);
 
     return EmptyLegPanel(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -199,7 +199,7 @@ class _BookingOfferState extends State<_BookingOffer> {
             runSpacing: 7,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Text('Apartar lugares', style: _title),
+              const Text('Reserva tu lugar', style: _title),
               EmptyLegStatusBadge(
                 label: publication.availabilityLabel(
                   availableSeats: capacity,
@@ -219,11 +219,11 @@ class _BookingOfferState extends State<_BookingOffer> {
             Row(
               children: [
                 Text(
-                  'Cantidad',
+                  'Pasajeros',
                   style: TextStyle(color: context.clientPalette.textSecondary),
                 ),
                 const Spacer(),
-                IconButton.filledTonal(
+                IconButton(
                   tooltip: 'Quitar lugar',
                   onPressed:
                       busy || count <= 1
@@ -231,18 +231,36 @@ class _BookingOfferState extends State<_BookingOffer> {
                           : () => setState(() => _quantity = count - 1),
                   icon: const Icon(Icons.remove_rounded),
                   visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: context.clientPalette.accent,
+                    backgroundColor: context.clientPalette.surfaceSoft,
+                    disabledForegroundColor: context.clientPalette.accent
+                        .withValues(alpha: .35),
+                    disabledBackgroundColor: context.clientPalette.surfaceSoft
+                        .withValues(alpha: .45),
+                    side: BorderSide(
+                      color: context.clientPalette.accent.withValues(
+                        alpha: .55,
+                      ),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
                     '$count',
-                    style: const TextStyle(
+                    style: TextStyle(
+                      color: context.clientPalette.textPrimary,
                       fontSize: 18,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
                 ),
-                IconButton.filledTonal(
+                IconButton(
                   tooltip: 'Agregar lugar',
                   onPressed:
                       busy || count >= capacity
@@ -250,6 +268,17 @@ class _BookingOfferState extends State<_BookingOffer> {
                           : () => setState(() => _quantity = count + 1),
                   icon: const Icon(Icons.add_rounded),
                   visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: context.clientPalette.textOnAccent,
+                    backgroundColor: context.clientPalette.accent,
+                    disabledForegroundColor: context.clientPalette.textSecondary
+                        .withValues(alpha: .55),
+                    disabledBackgroundColor: context.clientPalette.surfaceSoft,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -258,7 +287,7 @@ class _BookingOfferState extends State<_BookingOffer> {
               children: [
                 Expanded(
                   child: _Fact(
-                    'Total estimado',
+                    'Total del viaje',
                     emptyLegMoney(
                       total?.isValidInt == true ? total!.toInt() : null,
                       publication.currency,
@@ -268,11 +297,12 @@ class _BookingOfferState extends State<_BookingOffer> {
                 const SizedBox(width: 14),
                 Expanded(
                   child: _Fact(
-                    'Anticipo estimado',
+                    'Anticipo para reservar',
                     emptyLegMoney(
                       deposit?.isValidInt == true ? deposit!.toInt() : null,
                       publication.currency,
                     ),
+                    valueColor: context.clientPalette.accent,
                   ),
                 ),
               ],
@@ -293,6 +323,20 @@ class _BookingOfferState extends State<_BookingOffer> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  backgroundColor: context.clientPalette.accent,
+                  foregroundColor: context.clientPalette.textOnAccent,
+                  disabledBackgroundColor: context.clientPalette.surfaceSoft,
+                  disabledForegroundColor: context.clientPalette.textSecondary
+                      .withValues(alpha: .55),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  overlayColor: context.clientPalette.textOnAccent.withValues(
+                    alpha: .12,
+                  ),
+                ),
                 onPressed:
                     busy ||
                             bookings.journalUnavailable ||
@@ -304,9 +348,17 @@ class _BookingOfferState extends State<_BookingOffer> {
                       ? 'Consultando…'
                       : recovery
                       ? 'Recuperar solicitud'
-                      : 'Apartar lugares',
+                      : count == 1
+                      ? 'Apartar mi lugar'
+                      : 'Apartar $count lugares',
                 ),
-                icon: const Icon(Icons.lock_clock_rounded),
+                icon:
+                    busy
+                        ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Icon(Icons.lock_clock_rounded),
               ),
             ),
         ],

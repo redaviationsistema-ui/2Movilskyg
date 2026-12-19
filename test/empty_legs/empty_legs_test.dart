@@ -158,16 +158,32 @@ void main() {
     expect(emptyLegMoney(123, 'XYZ'), contains('unidades menores'));
     expect(
       emptyLegDate(leg.departure, leg.origin!.timezone),
-      contains('10:00 · GMT-06:00 · America/Mexico_City'),
+      contains('10:00 · GMT-06:00'),
     );
     expect(
       emptyLegDate(leg.arrival, leg.destination!.timezone),
-      contains('12:30 · GMT-05:00 · America/Cancun'),
+      contains('12:30 · GMT-05:00'),
     );
     expect(
       emptyLegDate(leg.arrival, 'inválida'),
       contains('17:30 · GMT+00:00 · UTC'),
     );
+    final selectedZoneLeg =
+        EmptyLeg.fromJson({
+          ...flight(9),
+          'origin_timezone': 'Europe/Madrid',
+          'destination_timezone': 'Europe/London',
+          'origin_airport': {
+            ...flight(9)['origin_airport'] as Map<String, dynamic>,
+            'timezone': 'Europe/Madrid',
+          },
+          'destination_airport': {
+            ...flight(9)['destination_airport'] as Map<String, dynamic>,
+            'timezone': 'Europe/London',
+          },
+        })!;
+    expect(selectedZoneLeg.origin?.timezone, 'Europe/Madrid');
+    expect(selectedZoneLeg.destination?.timezone, 'Europe/London');
     final partial =
         EmptyLeg.fromJson({
           'id': '2',
@@ -336,8 +352,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Asientos ofrecidos · 3'), findsOneWidget);
-    expect(find.text('Asientos disponibles · 3'), findsOneWidget);
+    expect(find.text('Asientos ofrecidos · 3'), findsNothing);
+    expect(find.text('Lugares disponibles · 3'), findsOneWidget);
     expect(find.text('Apartados no habilitados'), findsOneWidget);
     expect(find.text('Agotado'), findsNothing);
     expect(find.text('2,450.00 MXN por asiento'), findsOneWidget);

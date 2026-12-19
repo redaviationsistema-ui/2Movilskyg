@@ -15,7 +15,7 @@ String emptyLegDate(DateTime? instant, String? zone) {
     }
     try {
       final local = tz.TZDateTime.from(instant, tz.getLocation(zone));
-      return '${_date.format(local)} · ${_gmtOffset(local.timeZoneOffset)} · $zone';
+      return '${_date.format(local)} · ${_gmtOffset(local.timeZoneOffset)}';
     } on tz.LocationNotFoundException {
       // The catalog may contain missing or legacy zone labels.
     }

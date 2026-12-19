@@ -86,7 +86,10 @@ void main() {
         );
         expect(created.clientSecret, 'pi_test_secret_ephemeral');
         expect(created.payment.status, 'requires_action');
-        final recovered = await service.recover(bookingId: 42, paymentId: 'payment-uuid');
+        final recovered = await service.recover(
+          bookingId: 42,
+          paymentId: 'payment-uuid',
+        );
         expect(recovered.payment.id, 'payment-uuid');
         expect(recovered.clientSecret, 'pi_test_recovered_secret');
         expect((await service.payment(42, 'payment-uuid')).status, 'succeeded');
@@ -180,20 +183,26 @@ void main() {
       },
     );
 
-    test('recovers the same requires_action attempt without a local key or a new intent', () async {
-      final api = _FakeApi()..hasActiveAttempt = true;
-      final sheet = _FakeSheet();
-      final provider = _provider(api, sheet, _MemoryJournal());
-      provider.bindAccount('client-a');
-      await provider.refresh(42);
-      expect(provider.availability?.activeAttempt?.status, 'requires_action');
-      await provider.recoverActiveAttempt(42);
-      expect(api.recoveries, 1);
-      expect(api.createKeys, isEmpty);
-      expect(sheet.calls, 1);
-      expect(provider.confirmedBooking?.status, EmptyLegBookingStatus.confirmed);
-      provider.dispose();
-    });
+    test(
+      'recovers the same requires_action attempt without a local key or a new intent',
+      () async {
+        final api = _FakeApi()..hasActiveAttempt = true;
+        final sheet = _FakeSheet();
+        final provider = _provider(api, sheet, _MemoryJournal());
+        provider.bindAccount('client-a');
+        await provider.refresh(42);
+        expect(provider.availability?.activeAttempt?.status, 'requires_action');
+        await provider.recoverActiveAttempt(42);
+        expect(api.recoveries, 1);
+        expect(api.createKeys, isEmpty);
+        expect(sheet.calls, 1);
+        expect(
+          provider.confirmedBooking?.status,
+          EmptyLegBookingStatus.confirmed,
+        );
+        provider.dispose();
+      },
+    );
 
     test(
       'PaymentSheet cancellation still queries Laravel and does not mark paid locally',
@@ -304,6 +313,26 @@ void main() {
         expect(_runtime(enabled: false).allowsTestPayments, isFalse);
       },
     );
+
+    test('refresh follows Laravel payment switch without a rebuild', () async {
+      final api = _FakeApi()..paymentsEnabled = false;
+      final provider = _provider(api, _FakeSheet(), _MemoryJournal());
+      provider.bindAccount('client-a');
+      await provider.refresh(42);
+      expect(provider.paymentsEnabled, isFalse);
+      expect(provider.paymentSheetConfigured, isFalse);
+
+      api.paymentsEnabled = true;
+      await provider.refresh(42);
+      expect(provider.paymentsEnabled, isTrue);
+      expect(provider.paymentSheetConfigured, isTrue);
+
+      api.paymentsEnabled = false;
+      await provider.refresh(42);
+      expect(provider.paymentsEnabled, isFalse);
+      expect(provider.paymentSheetConfigured, isFalse);
+      provider.dispose();
+    });
   });
 }
 
@@ -321,7 +350,7 @@ EmptyLegPaymentProvider _provider(
 
 EmptyLegPaymentRuntime _runtime({
   bool enabled = true,
-  String key = 'pk_test_local_fake',
+  String key = 'pk_test_localfake',
   String appEnvironment = 'development',
   String host = 'localhost',
 }) => EmptyLegPaymentRuntime(
@@ -340,6 +369,10 @@ http.Response _json(Map<String, dynamic> value, {int status = 200}) =>
 
 Map<String, dynamic> _availability({bool active = false}) => {
   'booking_id': 42,
+  'payments_enabled': true,
+  'payments_available': !active,
+  'stripe_publishable_key': 'pk_test_localfake',
+  'deposit_minor': 245000,
   'booking_status': 'held',
   'financial_status': active ? 'processing' : 'unpaid',
   'currency': 'MXN',
@@ -364,7 +397,10 @@ Map<String, dynamic> _availability({bool active = false}) => {
   'active_attempt': active ? _attempt(status: 'requires_action') : null,
 };
 
-Map<String, dynamic> _attempt({String id = 'payment-uuid', String status = 'requires_action'}) => {
+Map<String, dynamic> _attempt({
+  String id = 'payment-uuid',
+  String status = 'requires_action',
+}) => {
   'id': id,
   'purpose': 'deposit',
   'status': status,
@@ -429,6 +465,7 @@ Map<String, dynamic> _booking({String status = 'held'}) => {
 };
 
 class _FakeApi implements EmptyLegPaymentApi {
+  bool paymentsEnabled = true;
   bool timeoutFirstCreate = false;
   bool willConfirm = true;
   bool hasActiveAttempt = false;
@@ -449,14 +486,19 @@ class _FakeApi implements EmptyLegPaymentApi {
   Future<EmptyLegPaymentAvailability> availability(int bookingId) async =>
       EmptyLegPaymentAvailability.fromJson({
         ..._availability(active: hasActiveAttempt),
+        'payments_enabled': paymentsEnabled,
+        'payments_available': paymentsEnabled && !hasActiveAttempt,
+        'actions':
+            paymentsEnabled
+                ? {
+                  for (final entry in authorizedActions.entries)
+                    entry.key: {
+                      'allowed': true,
+                      'amount_minor': entry.value.amountMinor,
+                    },
+                }
+                : <String, dynamic>{},
         'financial_status': financialStatus,
-        'actions': {
-          for (final entry in authorizedActions.entries)
-            entry.key: {
-              'allowed': true,
-              'amount_minor': entry.value.amountMinor,
-            },
-        },
       });
 
   @override
@@ -523,7 +565,9 @@ class _FakeApi implements EmptyLegPaymentApi {
   @override
   Future<EmptyLegBooking> booking(int bookingId) async =>
       EmptyLegBooking.fromJson(
-        _booking(status: willConfirm && reconciliations > 0 ? 'confirmed' : 'held'),
+        _booking(
+          status: willConfirm && reconciliations > 0 ? 'confirmed' : 'held',
+        ),
       );
 }
 
