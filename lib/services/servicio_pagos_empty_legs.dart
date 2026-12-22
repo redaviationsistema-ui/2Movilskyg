@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
@@ -10,32 +11,40 @@ import '../models/empty_legs/empty_leg_payment.dart';
 class EmptyLegPaymentRuntime {
   const EmptyLegPaymentRuntime({
     required this.enabled,
+    required this.paymentMode,
     required this.publishableKey,
     this.apiHost,
   });
 
   static const disabled = EmptyLegPaymentRuntime(
     enabled: false,
+    paymentMode: 'unknown',
     publishableKey: '',
   );
 
   final bool enabled;
+  final String paymentMode;
   final String publishableKey;
   final String? apiHost;
 
-  bool get productionHost =>
-      apiHost?.toLowerCase() == 'uber-aviones.onrender.com';
+  bool get isLive => paymentMode == 'live';
+  bool get isTest => paymentMode == 'test';
 
   bool get allowsPayments {
     final host = apiHost?.toLowerCase() ?? '';
-    final mode = productionHost ? 'live' : 'test';
+    final validHost =
+        host == 'uber-aviones.onrender.com' ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host.endsWith('.test');
     return enabled &&
-        RegExp('^pk_${mode}_[A-Za-z0-9]+\$').hasMatch(publishableKey) &&
-        host.isNotEmpty &&
-        (productionHost || host != 'uber-aviones.onrender.com');
+        validHost &&
+        (isLive || isTest) &&
+        RegExp('^pk_${paymentMode}_[A-Za-z0-9]+\$').hasMatch(publishableKey);
   }
 
-  bool get allowsTestPayments => !productionHost && allowsPayments;
+  bool get allowsTestPayments => isTest && allowsPayments;
 }
 
 class EmptyLegPaymentCreateResult {
@@ -76,15 +85,47 @@ class EmptyLegPaymentService implements EmptyLegPaymentApi {
 
   @override
   Future<EmptyLegPaymentAvailability> availability(int bookingId) async {
-    final response = await _api.get(
-      '$_bookings/$bookingId/payment-availability',
-      authenticated: true,
-    );
+    const tag = '[EMPTY_LEG_PAYMENT_DEBUG]';
+    if (kDebugMode) debugPrint('$tag requesting booking_id=$bookingId');
+    late final Map<String, dynamic> response;
+    try {
+      response = await _api.get(
+        '$_bookings/$bookingId/payment-availability',
+        authenticated: true,
+      );
+    } on ApiException catch (error) {
+      if (kDebugMode) {
+        debugPrint(
+          '$tag booking_id=$bookingId http_status=${error.statusCode ?? 'unknown'} '
+          'error_code=${error.payload?['code'] ?? 'api_error'}',
+        );
+      }
+      rethrow;
+    }
     final data = response['availability'];
     if (data is! Map<String, dynamic> || data['booking_id'] != bookingId) {
       throw const FormatException('La disponibilidad financiera no coincide.');
     }
-    return EmptyLegPaymentAvailability.fromJson(data);
+    final result = EmptyLegPaymentAvailability.fromJson(data);
+    if (kDebugMode) {
+      final key = result.stripePublishableKey;
+      final keyMode =
+          key.startsWith('pk_live_')
+              ? 'LIVE'
+              : key.startsWith('pk_test_')
+              ? 'TEST'
+              : 'UNKNOWN';
+      debugPrint(
+        '$tag booking_id=$bookingId http_status=200 '
+        'payments_enabled=${result.paymentsEnabled} payments_available=${result.paymentsAvailable} '
+        'payment_mode=${result.paymentMode} '
+        'booking_status=${result.bookingStatus} financial_status=${result.financialStatus} '
+        'passengers_complete=${result.passengersComplete} actions=${result.actions.map((k, v) => MapEntry(k, {'allowed': true, 'amount_minor': v.amountMinor}))} '
+        'unavailable_reasons=${result.unavailableReasons} stripe_key_present=${key.isNotEmpty} stripe_key_mode=$keyMode '
+        'response_consistent=${result.isConsistent}',
+      );
+    }
+    return result;
   }
 
   @override

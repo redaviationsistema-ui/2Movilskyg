@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
@@ -265,6 +266,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       availability = fresh;
       availabilityFresh = true;
       final runtime = _runtimeWithApiHost();
+      _debugPaymentSheetValidation(bookingId, fresh, runtime);
+      if (!fresh.isConsistent || fresh.paymentMode != runtime.paymentMode) {
+        throw const EmptyLegPaymentSheetException(
+          'Laravel devolvió una configuración de pago inconsistente. Actualiza la reservación.',
+        );
+      }
       if (!fresh.paymentsEnabled || !runtime.allowsPayments) {
         throw const EmptyLegPaymentSheetException(
           'Los pagos no están disponibles en este momento o su configuración no es válida.',
@@ -282,6 +289,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       }
 
       final active = fresh.activeAttempt;
+      if (active == null && !fresh.actions.containsKey(purpose) && kDebugMode) {
+        debugPrint(
+          '[EMPTY_LEG_PAYMENT_DEBUG] booking_id=$bookingId '
+          'button_block_condition=action_not_authorized purpose=$purpose',
+        );
+      }
       Map<String, String>? journal;
       if (active != null) {
         if (active.purpose != purpose) {
@@ -334,6 +347,17 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
         idempotencyKey: journal['key']!,
       );
       if (!_current(epoch, account)) return;
+      final authorizedAmount =
+          active?.amountRequestedMinor ?? fresh.actions[purpose]?.amountMinor;
+      if (created.payment.paymentMode != fresh.paymentMode ||
+          created.payment.purpose != purpose ||
+          authorizedAmount == null ||
+          created.payment.amountRequestedMinor != authorizedAmount ||
+          created.payment.currency != fresh.currency) {
+        throw const EmptyLegPaymentSheetException(
+          'El intento no coincide con el modo o importe autorizado por Laravel. No se abrirá Stripe.',
+        );
+      }
       currentPayment = created.payment;
       await _journal.write(account, bookingId, purpose, {
         ...journal,
@@ -358,7 +382,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
         await _sheet.present(
           publishableKey: runtime.publishableKey,
           clientSecret: secret,
-          production: runtime.productionHost,
+          production: runtime.isLive,
         );
       } on EmptyLegPaymentSheetException catch (failure) {
         // PaymentSheet can fail after Stripe has received the confirmation.
@@ -410,6 +434,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       availability = fresh;
       availabilityFresh = true;
       final runtime = _runtimeWithApiHost();
+      _debugPaymentSheetValidation(bookingId, fresh, runtime);
+      if (!fresh.isConsistent || fresh.paymentMode != runtime.paymentMode) {
+        throw const EmptyLegPaymentSheetException(
+          'Laravel devolvió una configuración de pago inconsistente. Actualiza la reservación.',
+        );
+      }
       if (!fresh.paymentsEnabled || !runtime.allowsPayments) {
         throw const EmptyLegPaymentSheetException(
           'La recuperación de pagos está deshabilitada o su configuración no es válida.',
@@ -438,7 +468,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       );
       if (!_current(epoch, account)) return;
       if (recovered.payment.id != active.id ||
-          recovered.payment.status != 'requires_action') {
+          recovered.payment.status != 'requires_action' ||
+          recovered.payment.paymentMode != fresh.paymentMode ||
+          recovered.payment.purpose != active.purpose ||
+          recovered.payment.amountRequestedMinor !=
+              active.amountRequestedMinor ||
+          recovered.payment.currency != active.currency) {
         throw const FormatException(
           'La información recibida no coincide con este intento de pago.',
         );
@@ -458,7 +493,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
         await _sheet.present(
           publishableKey: runtime.publishableKey,
           clientSecret: secret,
-          production: runtime.productionHost,
+          production: runtime.isLive,
         );
       } on EmptyLegPaymentSheetException catch (failure) {
         statusMessage = failure.message;
@@ -478,8 +513,48 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   EmptyLegPaymentRuntime _runtimeWithApiHost() {
     return EmptyLegPaymentRuntime(
       enabled: availability?.paymentsEnabled == true,
+      paymentMode: availability?.paymentMode ?? 'unknown',
       publishableKey: availability?.stripePublishableKey ?? '',
       apiHost: _service.apiHost,
+    );
+  }
+
+  void _debugPaymentSheetValidation(
+    int bookingId,
+    EmptyLegPaymentAvailability fresh,
+    EmptyLegPaymentRuntime runtime,
+  ) {
+    if (!kDebugMode) return;
+    final key = fresh.stripePublishableKey;
+    final keyMode =
+        key.startsWith('pk_test_')
+            ? 'TEST'
+            : key.startsWith('pk_live_')
+            ? 'LIVE'
+            : 'UNKNOWN';
+    final condition =
+        !fresh.isConsistent
+            ? 'api_response_inconsistent'
+            : fresh.paymentMode != runtime.paymentMode
+            ? 'payment_mode_mismatch'
+            : !fresh.paymentsEnabled
+            ? 'payments_disabled'
+            : !runtime.allowsPayments
+            ? 'stripe_public_key_missing_invalid_or_cross_mode'
+            : !fresh.paymentsAvailable
+            ? 'payments_not_available'
+            : fresh.actions.isEmpty
+            ? 'actions_empty'
+            : !fresh.passengersComplete
+            ? 'passengers_incomplete'
+            : fresh.financialStatus == 'review_required'
+            ? 'financial_review_required'
+            : 'none';
+    debugPrint(
+      '[EMPTY_LEG_PAYMENT_DEBUG] booking_id=$bookingId '
+      'payment_mode=${fresh.paymentMode} stripe_key_present=${key.isNotEmpty} '
+      'stripe_key_mode=$keyMode payment_sheet_validation=${runtime.allowsPayments && fresh.isConsistent} '
+      'button_block_condition=$condition',
     );
   }
 

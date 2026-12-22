@@ -140,6 +140,32 @@ void main() {
       expect(unavailable.actions, isEmpty);
       expect(unavailable.paymentsAvailable, isFalse);
     });
+
+    test(
+      'parses Laravel action amounts without an allowed property and validates mode',
+      () {
+        final availability = EmptyLegPaymentAvailability.fromJson({
+          ..._availability(),
+          'payment_mode': 'live',
+          'stripe_publishable_key': 'pk_live_authorizedfake',
+          'actions': {
+            'deposit': {'amount_minor': 245000},
+            'full': {'amount_minor': 490000},
+            'unknown': {'amount_minor': 1},
+          },
+        });
+        expect(availability.paymentMode, 'live');
+        expect(availability.isConsistent, isTrue);
+        expect(availability.actions.keys, {'deposit', 'full'});
+        expect(availability.actions['deposit']?.amountMinor, 245000);
+
+        final invalid = EmptyLegPaymentAvailability.fromJson({
+          ..._availability(),
+          'payment_mode': 'sandbox',
+        });
+        expect(invalid.hasValidMode, isFalse);
+      },
+    );
   });
 
   group('EmptyLegPaymentProvider with simulated gateway', () {
@@ -211,10 +237,7 @@ void main() {
         expect(api.bookingReads, 2); // refresh + post-sheet verification only
         expect(api.createKeys, isEmpty);
         expect(sheet.calls, 1);
-        expect(
-          provider.confirmedBooking,
-          isNull,
-        );
+        expect(provider.confirmedBooking, isNull);
         provider.dispose();
       },
     );
@@ -312,22 +335,27 @@ void main() {
       },
     );
 
-    test('Laravel key mode must match the configured API environment', () {
-      expect(_runtime().allowsTestPayments, isTrue);
-      expect(_runtime(key: 'pk_live_fake').allowsTestPayments, isFalse);
-      expect(
-        _runtime(host: 'uber-aviones.onrender.com').allowsTestPayments,
-        isFalse,
-      );
-      expect(_runtime(enabled: false).allowsTestPayments, isFalse);
-      final production = _runtime(
-        key: 'pk_live_localfake',
-        host: 'uber-aviones.onrender.com',
-      );
-      expect(production.allowsPayments, isTrue);
-      expect(production.allowsTestPayments, isFalse);
-      expect(_runtime(key: 'pk_live_localfake').allowsPayments, isFalse);
-    });
+    test(
+      'Laravel payment_mode authorizes matching TEST and LIVE keys on Render',
+      () {
+        expect(_runtime().allowsTestPayments, isTrue);
+        expect(_runtime(key: 'pk_live_fake').allowsTestPayments, isFalse);
+        expect(
+          _runtime(host: 'uber-aviones.onrender.com').allowsTestPayments,
+          isTrue,
+        );
+        expect(_runtime(enabled: false).allowsTestPayments, isFalse);
+        final production = _runtime(
+          key: 'pk_live_localfake',
+          host: 'uber-aviones.onrender.com',
+          mode: 'live',
+        );
+        expect(production.allowsPayments, isTrue);
+        expect(production.allowsTestPayments, isFalse);
+        expect(_runtime(key: 'pk_live_localfake').allowsPayments, isFalse);
+        expect(_runtime(mode: 'unknown').allowsPayments, isFalse);
+      },
+    );
 
     test('refresh follows Laravel payment switch without a rebuild', () async {
       final api = _FakeApi()..paymentsEnabled = false;
@@ -348,6 +376,23 @@ void main() {
       expect(provider.paymentSheetConfigured, isFalse);
       provider.dispose();
     });
+
+    test(
+      'mode change replaces PaymentSheet key using the latest Laravel authorization',
+      () async {
+        final api = _FakeApi()..apiHostValue = 'uber-aviones.onrender.com';
+        final sheet = _FakeSheet();
+        final provider = _provider(api, sheet, _MemoryJournal());
+        provider.bindAccount('client-a');
+        await provider.refresh(42);
+        api.paymentMode = 'live';
+        api.publishableKey = 'pk_live_backendauthorized';
+        await provider.pay(42, 'deposit');
+        expect(sheet.keys, ['pk_live_backendauthorized']);
+        expect(sheet.productionModes, [true]);
+        provider.dispose();
+      },
+    );
   });
 }
 
@@ -366,8 +411,10 @@ EmptyLegPaymentRuntime _runtime({
   bool enabled = true,
   String key = 'pk_test_localfake',
   String host = 'localhost',
+  String mode = 'test',
 }) => EmptyLegPaymentRuntime(
   enabled: enabled,
+  paymentMode: mode,
   publishableKey: key,
   apiHost: host,
 );
@@ -381,6 +428,7 @@ http.Response _json(Map<String, dynamic> value, {int status = 200}) =>
 
 Map<String, dynamic> _availability({bool active = false}) => {
   'booking_id': 42,
+  'payment_mode': 'test',
   'payments_enabled': true,
   'payments_available': !active,
   'stripe_publishable_key': 'pk_test_localfake',
@@ -402,8 +450,8 @@ Map<String, dynamic> _availability({bool active = false}) => {
       active
           ? {}
           : {
-            'deposit': {'allowed': true, 'amount_minor': 245000},
-            'full': {'allowed': true, 'amount_minor': 490000},
+            'deposit': {'amount_minor': 245000},
+            'full': {'amount_minor': 490000},
           },
   'unavailable_reasons': active ? ['payment_attempt_in_progress'] : [],
   'active_attempt': active ? _attempt(status: 'requires_action') : null,
@@ -412,8 +460,10 @@ Map<String, dynamic> _availability({bool active = false}) => {
 Map<String, dynamic> _attempt({
   String id = 'payment-uuid',
   String status = 'requires_action',
+  String paymentMode = 'test',
 }) => {
   'id': id,
+  'payment_mode': paymentMode,
   'purpose': 'deposit',
   'status': status,
   'stripe_status':
@@ -481,6 +531,9 @@ class _FakeApi implements EmptyLegPaymentApi {
   bool timeoutFirstCreate = false;
   bool willConfirm = true;
   bool hasActiveAttempt = false;
+  String paymentMode = 'test';
+  String publishableKey = 'pk_test_localfake';
+  String apiHostValue = 'localhost';
   String bookingStatus = 'held';
   int bookingReads = 0;
   String financialStatus = 'unpaid';
@@ -494,16 +547,18 @@ class _FakeApi implements EmptyLegPaymentApi {
   int recoveries = 0;
 
   @override
-  String get apiHost => 'localhost';
+  String get apiHost => apiHostValue;
 
   @override
   Future<EmptyLegPaymentAvailability> availability(int bookingId) async =>
       EmptyLegPaymentAvailability.fromJson({
         ..._availability(active: hasActiveAttempt),
+        'payment_mode': paymentMode,
+        'stripe_publishable_key': publishableKey,
         'payments_enabled': paymentsEnabled,
         'payments_available': paymentsEnabled && !hasActiveAttempt,
         'actions':
-            paymentsEnabled
+            paymentsEnabled && !hasActiveAttempt
                 ? {
                   for (final entry in authorizedActions.entries)
                     entry.key: {
@@ -530,9 +585,12 @@ class _FakeApi implements EmptyLegPaymentApi {
         payload: {'code': 'PAYMENT_CREATION_UNCERTAIN'},
       );
     }
+    final clientSecretPrefix = paymentMode == 'live' ? 'pi_live_' : 'pi_test_';
     return EmptyLegPaymentCreateResult(
-      payment: EmptyLegPaymentAttempt.fromJson(_attempt()),
-      clientSecret: 'pi_test_secret_ephemeral',
+      payment: EmptyLegPaymentAttempt.fromJson(
+        _attempt(paymentMode: paymentMode),
+      ),
+      clientSecret: '${clientSecretPrefix}secret_ephemeral',
     );
   }
 
@@ -580,17 +638,19 @@ class _FakeApi implements EmptyLegPaymentApi {
   Future<EmptyLegBooking> booking(int bookingId) async {
     bookingReads++;
     return EmptyLegBooking.fromJson(
-        _booking(
-          status:
-              willConfirm && reconciliations > 0 ? 'confirmed' : bookingStatus,
-        ),
-      );
+      _booking(
+        status:
+            willConfirm && reconciliations > 0 ? 'confirmed' : bookingStatus,
+      ),
+    );
   }
 }
 
 class _FakeSheet implements EmptyLegPaymentSheet {
   bool result = true;
   int calls = 0;
+  final List<String> keys = [];
+  final List<bool> productionModes = [];
   Completer<void>? gate;
 
   @override
@@ -600,8 +660,10 @@ class _FakeSheet implements EmptyLegPaymentSheet {
     bool production = false,
   }) async {
     calls++;
+    keys.add(publishableKey);
+    productionModes.add(production);
     await gate?.future;
-    expect(publishableKey, startsWith('pk_test_'));
+    expect(publishableKey, matches(RegExp(r'^pk_(test|live)_')));
     expect(clientSecret, startsWith('pi_test_'));
     return result;
   }

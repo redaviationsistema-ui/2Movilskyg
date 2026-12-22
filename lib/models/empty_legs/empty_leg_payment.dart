@@ -28,6 +28,7 @@ class EmptyLegPaymentAction {
 class EmptyLegPaymentAvailability {
   EmptyLegPaymentAvailability.fromJson(Map<String, dynamic> json)
     : bookingId = _paymentInt(json['booking_id']),
+      paymentMode = _paymentString(json['payment_mode'], fallback: 'unknown'),
       paymentsEnabled = json['payments_enabled'] == true,
       paymentsAvailable = json['payments_available'] == true,
       stripePublishableKey = _paymentString(json['stripe_publishable_key']),
@@ -54,14 +55,7 @@ class EmptyLegPaymentAvailability {
       expiresAt = _paymentDate(json['expires_at']),
       balanceDueAt = _paymentDate(json['balance_due_at']),
       serverTime = _paymentDate(json['server_time']),
-      actions = Map.unmodifiable({
-        for (final entry in _paymentActions(json['actions']).entries)
-          if (entry.value is Map<String, dynamic> &&
-              (entry.value as Map<String, dynamic>)['allowed'] == true)
-            entry.key.toString(): EmptyLegPaymentAction.fromJson(
-              entry.value as Map<String, dynamic>,
-            ),
-      }),
+      actions = Map.unmodifiable(_parsePaymentActions(json['actions'])),
       unavailableReasons = List.unmodifiable(
         (json['unavailable_reasons'] as List? ?? const []).whereType<String>(),
       ),
@@ -80,7 +74,7 @@ class EmptyLegPaymentAvailability {
       outstandingMinor;
   final int? nextPaymentMinor;
   final int passengersRequired;
-  final String bookingStatus, financialStatus, currency;
+  final String bookingStatus, financialStatus, currency, paymentMode;
   final bool passengersComplete;
   final bool paymentsEnabled, paymentsAvailable;
   final String stripePublishableKey;
@@ -88,6 +82,30 @@ class EmptyLegPaymentAvailability {
   final Map<String, EmptyLegPaymentAction> actions;
   final List<String> unavailableReasons;
   final EmptyLegPaymentAttempt? activeAttempt;
+
+  bool get hasValidMode => paymentMode == 'test' || paymentMode == 'live';
+
+  bool get isConsistent =>
+      hasValidMode && paymentsAvailable == actions.isNotEmpty;
+}
+
+Map<String, EmptyLegPaymentAction> _parsePaymentActions(Object? value) {
+  final raw = _paymentActions(value);
+  final result = <String, EmptyLegPaymentAction>{};
+  for (final entry in raw.entries) {
+    final name = entry.key.toString();
+    final action = entry.value;
+    if (!const {'deposit', 'full', 'balance'}.contains(name) ||
+        action is! Map) {
+      continue;
+    }
+    final data = Map<String, dynamic>.from(action);
+    if (data['allowed'] == false) continue;
+    final amount = _paymentInt(data['amount_minor']);
+    if (amount <= 0) continue;
+    result[name] = EmptyLegPaymentAction(amountMinor: amount);
+  }
+  return result;
 }
 
 class EmptyLegRefund {
@@ -108,6 +126,7 @@ class EmptyLegPaymentAttempt {
   EmptyLegPaymentAttempt.fromJson(Map<String, dynamic> json)
     : id = _paymentString(json['id']),
       purpose = _paymentString(json['purpose'], fallback: 'unknown'),
+      paymentMode = _paymentString(json['payment_mode'], fallback: 'unknown'),
       status = _paymentString(json['status'], fallback: 'unknown'),
       stripeStatus = _paymentString(json['stripe_status']),
       currency = _paymentString(json['currency']),
@@ -128,6 +147,7 @@ class EmptyLegPaymentAttempt {
 
   final String id,
       purpose,
+      paymentMode,
       status,
       stripeStatus,
       currency,

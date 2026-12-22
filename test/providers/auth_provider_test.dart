@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -100,6 +101,20 @@ void main() {
       expect(provider.bootstrapState, SessionBootstrapState.signedOut);
       expect(provider.role, AppUserRole.unknown);
       expect(storage.token, isNull);
+    });
+
+    test('missing token opens login without waiting for a redundant Keychain delete', () async {
+      final storage = _HangingDeleteSessionStorage();
+      final provider = AuthProvider(
+        api: _api((_) async => throw StateError('No API request expected')),
+        sessionStorage: storage,
+      );
+
+      await provider.bootstrapSession().timeout(const Duration(seconds: 1));
+
+      expect(provider.bootstrapState, SessionBootstrapState.signedOut);
+      expect(provider.isAuthenticated, isFalse);
+      expect(storage.deleteCalled, isFalse);
     });
 
     test(
@@ -394,4 +409,20 @@ class MemorySessionStorage implements SessionStorage {
 
   @override
   Future<void> writeToken(String value) async => token = value;
+}
+
+class _HangingDeleteSessionStorage implements SessionStorage {
+  bool deleteCalled = false;
+
+  @override
+  Future<String?> readToken() async => null;
+
+  @override
+  Future<void> writeToken(String token) async {}
+
+  @override
+  Future<void> deleteToken() {
+    deleteCalled = true;
+    return Completer<void>().future;
+  }
 }

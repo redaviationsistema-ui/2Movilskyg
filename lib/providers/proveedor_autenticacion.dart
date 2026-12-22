@@ -341,7 +341,10 @@ class AuthProvider extends ChangeNotifier {
     final token = await _sessionStorage.readToken();
     if (token == null || token.trim().isEmpty) {
       _authDiagnostic('bootstrap no_persisted_token');
-      await _clearLocalSession();
+      // There is no credential to erase. Calling Keychain.delete for a missing
+      // item can leave the native secure-storage channel pending on iOS and
+      // keep AuthGateScreen in its initial loading state forever.
+      _clearSessionInMemory();
       bootstrapState = SessionBootstrapState.signedOut;
       notifyListeners();
       return;
@@ -396,14 +399,18 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> _clearLocalSession() async {
     _authDiagnostic('clear_local_session');
-    _api.setToken(null);
+    _clearSessionInMemory();
     await _sessionStorage.deleteToken();
+    await SessionCleanupRegistry.clearAll();
+  }
+
+  void _clearSessionInMemory() {
+    _api.setToken(null);
     _user = null;
     _accessData = null;
     _loginContext = null;
     _userPayload = null;
     role = AppUserRole.unknown;
-    await SessionCleanupRegistry.clearAll();
   }
 
   Future<void> loadUserRole() async {

@@ -255,6 +255,10 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                           ] else if (state.busy)
                             const LinearProgressIndicator(),
                           if (availability != null) ...[
+                            if (availability.paymentMode == 'test') ...[
+                              const _TestPaymentBanner(),
+                              const SizedBox(height: 10),
+                            ],
                             _JourneyProgress(
                               financialStatus: availability.financialStatus,
                               bookingStatus: availability.bookingStatus,
@@ -705,15 +709,12 @@ class _EconomicCard extends StatelessWidget {
               availability.currency,
             ),
           ),
-        if (!isFullyPaid &&
-            availability.paidMinor == 0 &&
-            booking != null &&
-            booking!.amounts.deposit > 0)
+        if (!isFullyPaid && availability.actions['deposit'] != null)
           _PaymentRow(
-            'Anticipo requerido · ${booking!.amounts.depositPercent}%',
+            'Anticipo autorizado',
             emptyLegPaymentAmount(
-              booking!.amounts.deposit,
-              booking!.amounts.currency,
+              availability.actions['deposit']!.amountMinor,
+              availability.currency,
             ),
           ),
         _PaymentRow(
@@ -797,7 +798,10 @@ class _AuthorizedPaymentActions extends StatelessWidget {
                       ? null
                       : () => onPay(entries[i].key),
               icon: const Icon(Icons.lock_outline_rounded),
-              label: Text(emptyLegPaymentActionLabel(entries[i].key)),
+              label: Text(
+                '${emptyLegPaymentActionLabel(entries[i].key)} · '
+                '${emptyLegPaymentAmount(entries[i].value.amountMinor, availability.currency)}',
+              ),
             )
           else
             OutlinedButton.icon(
@@ -806,7 +810,10 @@ class _AuthorizedPaymentActions extends StatelessWidget {
                       ? null
                       : () => onPay(entries[i].key),
               icon: const Icon(Icons.payments_outlined),
-              label: Text(emptyLegPaymentActionLabel(entries[i].key)),
+              label: Text(
+                '${emptyLegPaymentActionLabel(entries[i].key)} · '
+                '${emptyLegPaymentAmount(entries[i].value.amountMinor, availability.currency)}',
+              ),
             ),
         ],
       ],
@@ -1048,6 +1055,12 @@ String? emptyLegPaymentUnavailableMessage(
   if (!paymentsEnabled) {
     return 'Los pagos en línea están temporalmente deshabilitados.';
   }
+  if (reasons.contains('test_payments_disabled')) {
+    return 'Los pagos de prueba están temporalmente deshabilitados para esta reservación.';
+  }
+  if (reasons.contains('bookings_disabled')) {
+    return 'Las reservaciones están temporalmente deshabilitadas.';
+  }
   if (reasons.contains('hold_expired') ||
       reasons.contains('balance_deadline_passed')) {
     return 'El plazo para realizar este pago terminó.';
@@ -1069,6 +1082,41 @@ String? emptyLegPaymentUnavailableMessage(
   }
   if (reasons.isEmpty) return 'No hay pagos pendientes para esta reservación.';
   return 'No hay una opción de pago disponible para el estado actual de tu reservación.';
+}
+
+class _TestPaymentBanner extends StatelessWidget {
+  const _TestPaymentBanner();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+    decoration: BoxDecoration(
+      color: EmptyLegDesignTokens.warning.withValues(alpha: .12),
+      borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusSmall),
+      border: Border.all(
+        color: EmptyLegDesignTokens.warning.withValues(alpha: .5),
+      ),
+    ),
+    child: const Row(
+      children: [
+        Icon(
+          Icons.science_outlined,
+          size: 18,
+          color: EmptyLegDesignTokens.warning,
+        ),
+        SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'MODO DE PRUEBA — No se realizará un cargo real.',
+            style: TextStyle(
+              color: EmptyLegDesignTokens.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 String emptyLegPaymentStatusLabel(String status) => switch (status) {

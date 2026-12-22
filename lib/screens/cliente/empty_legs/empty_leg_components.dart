@@ -1,6 +1,27 @@
 import 'package:flutter/material.dart';
 
-import '../tema_cliente.dart';
+/// Visual tokens scoped to the Empty Legs feature. These deliberately do not
+/// change the client-wide theme or any other area of the application.
+abstract final class EmptyLegDesignTokens {
+  static const background = Color(0xFF0B141C);
+  static const surface = Color(0xFF14222E);
+  static const raisedSurface = Color(0xFF1B2D3B);
+  static const accent = Color(0xFFC4AC7D);
+  static const textPrimary = Color(0xFFD5DDE3);
+  static const textSecondary = Color(0xFF8A9AA8);
+  static const separator = Color(0xFF253641);
+  static const confirmation = Color(0xFF519B82);
+  static const warning = Color(0xFFC9A76B);
+  static const error = Color(0xFFC77B78);
+  static const disabled = Color(0xFF495864);
+
+  static const radiusSmall = 12.0;
+  static const radiusCard = 16.0;
+  static const radiusPill = 999.0;
+  static const spaceSmall = 8.0;
+  static const space = 12.0;
+  static const spaceLarge = 16.0;
+}
 
 class EmptyLegPanel extends StatelessWidget {
   const EmptyLegPanel({super.key, required this.child, this.padding});
@@ -9,26 +30,16 @@ class EmptyLegPanel extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    return Container(
-      width: double.infinity,
-      padding: padding ?? const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: colors.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: .12),
-            blurRadius: 24,
-            offset: const Offset(0, 9),
-          ),
-        ],
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: padding ?? const EdgeInsets.all(EmptyLegDesignTokens.spaceLarge),
+    decoration: BoxDecoration(
+      color: EmptyLegDesignTokens.surface,
+      borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
+      border: Border.all(color: EmptyLegDesignTokens.separator),
+    ),
+    child: child,
+  );
 }
 
 class EmptyLegGradientBody extends StatelessWidget {
@@ -36,19 +47,10 @@ class EmptyLegGradientBody extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: colors.appGradient,
-        ),
-      ),
-      child: SafeArea(child: child),
-    );
-  }
+  Widget build(BuildContext context) => ColoredBox(
+    color: EmptyLegDesignTokens.background,
+    child: SafeArea(child: child),
+  );
 }
 
 class EmptyLegEyebrow extends StatelessWidget {
@@ -56,17 +58,15 @@ class EmptyLegEyebrow extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) {
-    return Text(
-      label.toUpperCase(),
-      style: TextStyle(
-        color: context.clientPalette.accent,
-        fontSize: 11,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 1.35,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Text(
+    label,
+    style: const TextStyle(
+      color: EmptyLegDesignTokens.accent,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      letterSpacing: .2,
+    ),
+  );
 }
 
 class EmptyLegStatusBadge extends StatelessWidget {
@@ -76,22 +76,24 @@ class EmptyLegStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    final color =
-        positive == false ? Theme.of(context).colorScheme.error : colors.accent;
+    final color = switch (positive) {
+      true => EmptyLegDesignTokens.confirmation,
+      false => EmptyLegDesignTokens.error,
+      null => EmptyLegDesignTokens.warning,
+    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .14),
-        borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: color.withValues(alpha: .38)),
+        color: color.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusPill),
+        border: Border.all(color: color.withValues(alpha: .42)),
       ),
       child: Text(
         label,
         style: TextStyle(
           color: color,
           fontSize: 12,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -115,88 +117,97 @@ class EmptyLegRouteBanner extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    final codeStyle = TextStyle(
-      color: colors.heroTextPrimary,
-      fontSize: compact ? 19 : 24,
-      height: 1.05,
-      fontWeight: FontWeight.w900,
-      letterSpacing: .4,
-    );
-    final cityStyle = TextStyle(color: colors.heroTextSecondary, fontSize: 12);
-    return Container(
-      padding: EdgeInsets.all(compact ? 15 : 19),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: colors.heroGradient),
-        borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: colors.border.withValues(alpha: .9)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('ORIGEN', style: _label(colors.accent)),
-                const SizedBox(height: 5),
-                Text(
-                  originCode,
-                  style: codeStyle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  originCity,
-                  style: cityStyle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.all(compact ? 12 : 16),
+    decoration: BoxDecoration(
+      color: EmptyLegDesignTokens.raisedSurface,
+      borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
+      border: Border.all(color: EmptyLegDesignTokens.separator),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: _RouteEndpoint(
+            label: 'Origen',
+            city: originCity,
+            code: originCode,
+            align: CrossAxisAlignment.start,
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            child: Icon(
-              Icons.flight_takeoff_rounded,
-              color: colors.accent,
-              size: 23,
-            ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Icon(
+            Icons.arrow_forward_rounded,
+            color: EmptyLegDesignTokens.accent,
+            size: compact ? 18 : 20,
+            semanticLabel: 'Trayecto hacia el destino',
           ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text('DESTINO', style: _label(colors.accent)),
-                const SizedBox(height: 5),
-                Text(
-                  destinationCode,
-                  style: codeStyle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  destinationCity,
-                  style: cityStyle,
-                  textAlign: TextAlign.end,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+        ),
+        Expanded(
+          child: _RouteEndpoint(
+            label: 'Destino',
+            city: destinationCity,
+            code: destinationCode,
+            align: CrossAxisAlignment.end,
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  );
+}
 
-  static TextStyle _label(Color color) => TextStyle(
-    color: color,
-    fontSize: 9,
-    fontWeight: FontWeight.w900,
-    letterSpacing: 1.3,
+class _RouteEndpoint extends StatelessWidget {
+  const _RouteEndpoint({
+    required this.label,
+    required this.city,
+    required this.code,
+    required this.align,
+  });
+
+  final String label;
+  final String city;
+  final String code;
+  final CrossAxisAlignment align;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: align,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textSecondary,
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        city,
+        textAlign:
+            align == CrossAxisAlignment.end ? TextAlign.end : TextAlign.start,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textPrimary,
+          fontSize: 15,
+          height: 1.15,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        code,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textSecondary,
+          fontSize: 11,
+          letterSpacing: .4,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    ],
   );
 }
 
@@ -211,7 +222,7 @@ class _EmptyLegSkeletonState extends State<EmptyLegSkeleton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1050),
+    duration: const Duration(milliseconds: 1250),
   )..repeat(reverse: true);
 
   @override
@@ -221,46 +232,43 @@ class _EmptyLegSkeletonState extends State<EmptyLegSkeleton>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = context.clientPalette;
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final color =
-            Color.lerp(
-              colors.surfaceSoft,
-              colors.surfaceStrong,
-              _controller.value,
-            )!;
-        return EmptyLegPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _bar(color, 70, 12),
-                  const Spacer(),
-                  _bar(color, 72, 25),
-                ],
-              ),
-              const SizedBox(height: 17),
-              Row(
-                children: [
-                  Expanded(child: _bar(color, double.infinity, 34)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _bar(color, double.infinity, 34)),
-                ],
-              ),
-              const SizedBox(height: 17),
-              _bar(color, 150, 16),
-              const SizedBox(height: 10),
-              _bar(color, 210, 12),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    builder: (context, _) {
+      final color =
+          Color.lerp(
+            EmptyLegDesignTokens.surface,
+            EmptyLegDesignTokens.raisedSurface,
+            _controller.value,
+          )!;
+      return EmptyLegPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _bar(color, 70, 10),
+                const Spacer(),
+                _bar(color, 66, 22),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(child: _bar(color, double.infinity, 30)),
+                const SizedBox(width: 12),
+                Expanded(child: _bar(color, double.infinity, 30)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _bar(color, 150, 13),
+            const SizedBox(height: 9),
+            _bar(color, 210, 10),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _bar(Color color, double width, double height) => Container(
     width: width.isInfinite ? null : width,
