@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
@@ -12,31 +11,31 @@ class EmptyLegPaymentRuntime {
   const EmptyLegPaymentRuntime({
     required this.enabled,
     required this.publishableKey,
-    required this.appEnvironment,
     this.apiHost,
   });
 
-  static const fromBuild = EmptyLegPaymentRuntime(
-    // Payment authorization and the matching public key come from Laravel.
-    enabled: true,
+  static const disabled = EmptyLegPaymentRuntime(
+    enabled: false,
     publishableKey: '',
-    appEnvironment: String.fromEnvironment(
-      'APP_ENV',
-      defaultValue: kReleaseMode ? 'production' : 'development',
-    ),
   );
 
   final bool enabled;
-  final String publishableKey, appEnvironment;
+  final String publishableKey;
   final String? apiHost;
 
-  bool get allowsTestPayments {
+  bool get productionHost =>
+      apiHost?.toLowerCase() == 'uber-aviones.onrender.com';
+
+  bool get allowsPayments {
     final host = apiHost?.toLowerCase() ?? '';
+    final mode = productionHost ? 'live' : 'test';
     return enabled &&
-        appEnvironment.toLowerCase() != 'production' &&
-        RegExp(r'^pk_test_[A-Za-z0-9]+$').hasMatch(publishableKey) &&
-        host != 'uber-aviones.onrender.com';
+        RegExp('^pk_${mode}_[A-Za-z0-9]+\$').hasMatch(publishableKey) &&
+        host.isNotEmpty &&
+        (productionHost || host != 'uber-aviones.onrender.com');
   }
+
+  bool get allowsTestPayments => !productionHost && allowsPayments;
 }
 
 class EmptyLegPaymentCreateResult {

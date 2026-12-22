@@ -9,6 +9,7 @@ import '../../../models/empty_legs/empty_leg.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
 import '../../../models/empty_legs/empty_leg_reschedule_proposal.dart';
 import '../../../providers/proveedor_autenticacion.dart';
+import '../../../providers/proveedor_contratos_empty_legs.dart';
 import '../../../providers/proveedor_empty_legs.dart';
 import '../../../providers/proveedor_reservas_empty_legs.dart';
 import '../../../widgets/selector_aeropuerto.dart';
@@ -16,6 +17,7 @@ import '../tema_cliente.dart';
 import 'empty_leg_components.dart';
 import 'empty_leg_format.dart';
 import 'pantalla_pago_empty_leg.dart';
+import 'pantalla_contrato_empty_leg.dart';
 
 part 'pantalla_reservas_empty_legs.dart';
 

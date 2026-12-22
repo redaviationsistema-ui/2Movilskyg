@@ -108,7 +108,11 @@ class ApiClient {
     required String email,
     required String password,
   }) {
-    return post('/auth/login', body: {'email': email, 'password': password});
+    return post(
+      '/auth/login',
+      body: {'email': email, 'password': password},
+      expireSessionOnUnauthorized: false,
+    );
   }
 
   Future<Map<String, dynamic>> forgotPassword(String email) => post(
@@ -1801,6 +1805,7 @@ class ApiClient {
     Map<String, dynamic>? body,
     bool authenticated = false,
     Map<String, String>? headers,
+    bool expireSessionOnUnauthorized = true,
   }) async {
     return _request(
       path,
@@ -1808,6 +1813,7 @@ class ApiClient {
       authenticated: authenticated,
       body: body,
       headers: headers,
+      expireSessionOnUnauthorized: expireSessionOnUnauthorized,
     );
   }
 

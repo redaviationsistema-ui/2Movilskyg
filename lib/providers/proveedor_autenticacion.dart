@@ -39,6 +39,7 @@ class AuthProvider extends ChangeNotifier {
   AppUserRole role = AppUserRole.unknown;
   SessionBootstrapState bootstrapState = SessionBootstrapState.checking;
   bool _bootstrapStarted = false;
+  bool _expirationInProgress = false;
 
   String? get session => _api.hasToken ? 'backend-token' : null;
   BackendUser? get user => _user;
@@ -76,6 +77,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signIn({required String email, required String password}) async {
+    if (isLoading) return;
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -97,11 +99,20 @@ class AuthProvider extends ChangeNotifier {
       bootstrapState = SessionBootstrapState.authenticated;
       await PushNotificationsService.syncAuthenticatedDevice();
     } on ApiException catch (e) {
-      await _clearLocalSession();
-      errorMessage = _apiErrorMessage(e);
+      if (e.statusCode == 401) {
+        errorMessage = 'Correo electrónico o contraseña incorrectos.';
+      } else if (e.statusCode == 500 || (e.statusCode ?? 0) >= 500) {
+        errorMessage = 'El servidor no está disponible por el momento.';
+      } else {
+        errorMessage = _apiErrorMessage(e);
+      }
       bootstrapState = SessionBootstrapState.signedOut;
+    } on SocketException {
+      errorMessage = 'No fue posible conectar con el servidor.';
+    } on HttpException {
+      errorMessage = 'No fue posible conectar con el servidor.';
     } catch (_) {
-      errorMessage = 'No fue posible iniciar sesion.';
+      errorMessage = 'No fue posible conectar con el servidor.';
     } finally {
       isLoading = false;
       notifyListeners();
@@ -348,7 +359,6 @@ class AuthProvider extends ChangeNotifier {
         'bootstrap api_error status=${error.statusCode ?? 0} message=${error.message}',
       );
       if (error.statusCode == 401) {
-        await _clearLocalSession();
         bootstrapState = SessionBootstrapState.signedOut;
         errorMessage = 'Tu sesión venció. Inicia sesión nuevamente.';
       } else if (error.statusCode == 403) {
@@ -371,11 +381,17 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> _expireSession() async {
+    if (_expirationInProgress || !_api.hasToken) return;
+    _expirationInProgress = true;
     _authDiagnostic('expire_session unauthorized_handler');
-    await _clearLocalSession();
-    bootstrapState = SessionBootstrapState.signedOut;
-    errorMessage = 'Tu sesión venció. Inicia sesión nuevamente.';
-    notifyListeners();
+    try {
+      await _clearLocalSession();
+      bootstrapState = SessionBootstrapState.signedOut;
+      errorMessage = 'Tu sesión ha expirado.';
+      notifyListeners();
+    } finally {
+      _expirationInProgress = false;
+    }
   }
 
   Future<void> _clearLocalSession() async {
@@ -408,7 +424,6 @@ class AuthProvider extends ChangeNotifier {
       _authDiagnostic(
         'loadUserRole api_error status=${error.statusCode ?? 0} message=${error.message}',
       );
-      if (error.statusCode == 401) await _expireSession();
       errorMessage = error.message;
     } finally {
       isLoading = false;

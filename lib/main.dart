@@ -17,6 +17,7 @@ import 'providers/proveedor_flujo_trabajo.dart';
 import 'providers/proveedor_reservas_empty_legs.dart';
 import 'providers/proveedor_pagos_empty_legs.dart';
 import 'providers/proveedor_notificaciones_empty_legs.dart';
+import 'providers/proveedor_contratos_empty_legs.dart';
 import 'screens/auth/pantalla_puerta_autenticacion.dart';
 import 'screens/auth/pantalla_recuperar_contrasena.dart';
 import 'screens/cliente/views/pantalla_historial_cliente.dart';
@@ -76,6 +77,13 @@ class MyApp extends StatelessWidget {
           create:
               (context) =>
                   EmptyLegPaymentProvider()
+                    ..attachAuth(context.read<AuthProvider>()),
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create:
+              (context) =>
+                  EmptyLegContractProvider()
                     ..attachAuth(context.read<AuthProvider>()),
         ),
         ChangeNotifierProvider(create: (_) => ReservationProvider()),

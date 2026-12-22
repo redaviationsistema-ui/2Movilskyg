@@ -130,6 +130,16 @@ void main() {
       expect(attempt.status, 'future_state');
       expect(attempt.refunds.single.status, 'pending');
     });
+
+    test('accepts Laravel empty actions encoded as a JSON list', () {
+      final unavailable = EmptyLegPaymentAvailability.fromJson({
+        ..._availability(),
+        'actions': [],
+        'payments_available': false,
+      });
+      expect(unavailable.actions, isEmpty);
+      expect(unavailable.paymentsAvailable, isFalse);
+    });
   });
 
   group('EmptyLegPaymentProvider with simulated gateway', () {
@@ -184,9 +194,13 @@ void main() {
     );
 
     test(
-      'recovers the same requires_action attempt without a local key or a new intent',
+      'recovers the same requires_action attempt without a local key or a new intent, even when hold expired',
       () async {
-        final api = _FakeApi()..hasActiveAttempt = true;
+        final api =
+            _FakeApi()
+              ..hasActiveAttempt = true
+              ..bookingStatus = 'expired'
+              ..willConfirm = false;
         final sheet = _FakeSheet();
         final provider = _provider(api, sheet, _MemoryJournal());
         provider.bindAccount('client-a');
@@ -194,11 +208,12 @@ void main() {
         expect(provider.availability?.activeAttempt?.status, 'requires_action');
         await provider.recoverActiveAttempt(42);
         expect(api.recoveries, 1);
+        expect(api.bookingReads, 2); // refresh + post-sheet verification only
         expect(api.createKeys, isEmpty);
         expect(sheet.calls, 1);
         expect(
-          provider.confirmedBooking?.status,
-          EmptyLegBookingStatus.confirmed,
+          provider.confirmedBooking,
+          isNull,
         );
         provider.dispose();
       },
@@ -297,22 +312,22 @@ void main() {
       },
     );
 
-    test(
-      'test key, non-production build flag and non-Render host are required',
-      () {
-        expect(_runtime().allowsTestPayments, isTrue);
-        expect(
-          _runtime(appEnvironment: 'production').allowsTestPayments,
-          isFalse,
-        );
-        expect(_runtime(key: 'pk_live_fake').allowsTestPayments, isFalse);
-        expect(
-          _runtime(host: 'uber-aviones.onrender.com').allowsTestPayments,
-          isFalse,
-        );
-        expect(_runtime(enabled: false).allowsTestPayments, isFalse);
-      },
-    );
+    test('Laravel key mode must match the configured API environment', () {
+      expect(_runtime().allowsTestPayments, isTrue);
+      expect(_runtime(key: 'pk_live_fake').allowsTestPayments, isFalse);
+      expect(
+        _runtime(host: 'uber-aviones.onrender.com').allowsTestPayments,
+        isFalse,
+      );
+      expect(_runtime(enabled: false).allowsTestPayments, isFalse);
+      final production = _runtime(
+        key: 'pk_live_localfake',
+        host: 'uber-aviones.onrender.com',
+      );
+      expect(production.allowsPayments, isTrue);
+      expect(production.allowsTestPayments, isFalse);
+      expect(_runtime(key: 'pk_live_localfake').allowsPayments, isFalse);
+    });
 
     test('refresh follows Laravel payment switch without a rebuild', () async {
       final api = _FakeApi()..paymentsEnabled = false;
@@ -344,19 +359,16 @@ EmptyLegPaymentProvider _provider(
   service: api,
   sheet: sheet,
   journal: journal,
-  runtime: _runtime(),
   delay: (_) async {},
 );
 
 EmptyLegPaymentRuntime _runtime({
   bool enabled = true,
   String key = 'pk_test_localfake',
-  String appEnvironment = 'development',
   String host = 'localhost',
 }) => EmptyLegPaymentRuntime(
   enabled: enabled,
   publishableKey: key,
-  appEnvironment: appEnvironment,
   apiHost: host,
 );
 
@@ -469,6 +481,8 @@ class _FakeApi implements EmptyLegPaymentApi {
   bool timeoutFirstCreate = false;
   bool willConfirm = true;
   bool hasActiveAttempt = false;
+  String bookingStatus = 'held';
+  int bookingReads = 0;
   String financialStatus = 'unpaid';
   Map<String, EmptyLegPaymentAction> authorizedActions = {
     'deposit': const EmptyLegPaymentAction(amountMinor: 245000),
@@ -563,12 +577,15 @@ class _FakeApi implements EmptyLegPaymentApi {
   }
 
   @override
-  Future<EmptyLegBooking> booking(int bookingId) async =>
-      EmptyLegBooking.fromJson(
+  Future<EmptyLegBooking> booking(int bookingId) async {
+    bookingReads++;
+    return EmptyLegBooking.fromJson(
         _booking(
-          status: willConfirm && reconciliations > 0 ? 'confirmed' : 'held',
+          status:
+              willConfirm && reconciliations > 0 ? 'confirmed' : bookingStatus,
         ),
       );
+  }
 }
 
 class _FakeSheet implements EmptyLegPaymentSheet {
@@ -580,6 +597,7 @@ class _FakeSheet implements EmptyLegPaymentSheet {
   Future<bool> present({
     required String publishableKey,
     required String clientSecret,
+    bool production = false,
   }) async {
     calls++;
     await gate?.future;

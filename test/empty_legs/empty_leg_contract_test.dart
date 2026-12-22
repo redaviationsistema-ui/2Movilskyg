@@ -1,0 +1,121 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:red_sky/core/cliente_api.dart';
+import 'package:red_sky/models/empty_legs/empty_leg_contract.dart';
+import 'package:red_sky/services/servicio_contratos_empty_legs.dart';
+
+void main() {
+  group('EmptyLegContractState', () {
+    test(
+      'parses nullable fields and empty or object actions conservatively',
+      () {
+        final state = EmptyLegContractState.fromResponse({
+          'contract_state': {
+            'booking_id': '216',
+            'contract_id': null,
+            'contract': null,
+            'status': 'template_pending',
+            'eligible': true,
+            'generation_status': 'not_started',
+            'signature_status': 'not_started',
+            'actions': <String, Object?>{},
+            'reasons': ['approved_template_unavailable'],
+            'document_available': false,
+            'signed_document_available': false,
+            'snapshot_integrity': null,
+            'generated_at': null,
+            'signed_at': null,
+            'template': {'status': 'pending', 'version': null},
+          },
+        });
+        expect(state.bookingId, 216);
+        expect(state.templatePending, isTrue);
+        expect(state.contractId, isNull);
+        expect(state.actions.generate, isFalse);
+        expect(state.actions.sign, isFalse);
+        expect(state.generatedAt, isNull);
+      },
+    );
+
+    test('maps only explicit Laravel actions and signed state', () {
+      final state = EmptyLegContractState.fromResponse({
+        'contract_state': {
+          'booking_id': 13,
+          'status': 'signed',
+          'contract': {'id': 9, 'status': 'signed', 'document_version': 2},
+          'template': {'status': 'approved', 'version': 'v3'},
+          'actions': {
+            'generate': false,
+            'view_document': true,
+            'download_signed_document': true,
+            'sign': false,
+          },
+          'reasons': [],
+          'document_available': true,
+          'signed_document_available': true,
+          'snapshot_integrity': true,
+          'eligible': true,
+        },
+      });
+      expect(state.signed, isTrue);
+      expect(state.actions.viewDocument, isTrue);
+      expect(state.actions.downloadSignedDocument, isTrue);
+      expect(state.actions.sign, isFalse);
+    });
+  });
+
+  test('uses Empty Legs endpoints and idempotency header', () async {
+    final requests = <http.Request>[];
+    final api = ApiClient.forTesting(
+      baseUrl: 'https://local.test/api/v1',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        if (request.url.path.endsWith('/contract/pdf')) {
+          return http.Response.bytes(
+            [37, 80, 68, 70],
+            200,
+            headers: {'content-type': 'application/pdf'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'contract_state': _contractState()}),
+          request.url.path.endsWith('/generate') ? 201 : 200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    )..setToken('synthetic-token');
+    final service = EmptyLegContractService(api: api);
+
+    expect((await service.state(216)).bookingId, 216);
+    await service.generate(216, idempotencyKey: 'stable-key');
+    expect(await service.document(216), [37, 80, 68, 70]);
+    expect(requests.map((request) => request.url.path), [
+      '/api/v1/client/empty-leg-bookings/216/contract',
+      '/api/v1/client/empty-leg-bookings/216/contract/generate',
+      '/api/v1/client/empty-leg-bookings/216/contract/pdf',
+    ]);
+    expect(requests[1].headers['idempotency-key'], 'stable-key');
+    expect(
+      requests.every(
+        (request) =>
+            request.headers['authorization'] == 'Bearer synthetic-token',
+      ),
+      isTrue,
+    );
+  });
+}
+
+Map<String, dynamic> _contractState() => {
+  'booking_id': 216,
+  'status': 'available_to_generate',
+  'contract': null,
+  'template': {'status': 'approved', 'version': 'v1'},
+  'actions': {'generate': true},
+  'reasons': [],
+  'document_available': false,
+  'signed_document_available': false,
+  'eligible': true,
+};

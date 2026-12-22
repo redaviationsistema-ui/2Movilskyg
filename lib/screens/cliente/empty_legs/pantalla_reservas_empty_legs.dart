@@ -633,12 +633,30 @@ class _BookingScreenState extends State<_BookingScreen>
   Future<void> _init() async {
     if (!_valid) return;
     final state = context.read<EmptyLegBookingProvider>();
+    final contracts = context.read<EmptyLegContractProvider>();
     await state.refreshDetail(widget.id);
+    if (_valid && _contractRelevant(state.detail)) {
+      await contracts.refresh(widget.id);
+    }
     if (_valid &&
         widget.capturePassengers &&
         state.allows('replace_passengers', widget.id) &&
         state.detail!.passengers.isEmpty) {
       await _editPassengers(state.detail!);
+    }
+  }
+
+  bool _contractRelevant(EmptyLegBooking? booking) =>
+      booking?.id == widget.id &&
+      (booking!.status == EmptyLegBookingStatus.confirmed ||
+          booking.status == EmptyLegBookingStatus.completed);
+
+  Future<void> _refreshAll() async {
+    final bookings = context.read<EmptyLegBookingProvider>();
+    final contracts = context.read<EmptyLegContractProvider>();
+    await bookings.refreshDetail(widget.id);
+    if (_valid && _contractRelevant(bookings.detail)) {
+      await contracts.refresh(widget.id);
     }
   }
 
@@ -663,9 +681,7 @@ class _BookingScreenState extends State<_BookingScreen>
   void didChangeAppLifecycleState(AppLifecycleState status) {
     if (status == AppLifecycleState.resumed && _valid) {
       _expiryCheck = false;
-      unawaited(
-        context.read<EmptyLegBookingProvider>().refreshDetail(widget.id),
-      );
+      unawaited(_refreshAll());
     }
   }
 
@@ -726,8 +742,7 @@ class _BookingScreenState extends State<_BookingScreen>
           valid
               ? IconButton(
                 tooltip: 'Actualizar apartado',
-                onPressed:
-                    state.writing ? null : () => state.refreshDetail(widget.id),
+                onPressed: state.writing ? null : _refreshAll,
                 icon: const Icon(Icons.refresh),
               )
               : null,
@@ -971,6 +986,14 @@ class _BookingScreenState extends State<_BookingScreen>
                     if (booking.status == EmptyLegBookingStatus.held ||
                         booking.status == EmptyLegBookingStatus.confirmed)
                       const SizedBox(height: 12),
+                    if (booking.status == EmptyLegBookingStatus.confirmed ||
+                        booking.status == EmptyLegBookingStatus.completed) ...[
+                      _EmptyLegContractAccessCard(
+                        booking: booking,
+                        account: widget.account,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     _Panel(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1028,6 +1051,92 @@ class _BookingScreenState extends State<_BookingScreen>
               ),
     );
   }
+}
+
+class _EmptyLegContractAccessCard extends StatelessWidget {
+  const _EmptyLegContractAccessCard({
+    required this.booking,
+    required this.account,
+  });
+
+  final EmptyLegBooking booking;
+  final String account;
+
+  @override
+  Widget build(BuildContext context) => Consumer<EmptyLegContractProvider>(
+    builder: (context, contracts, _) {
+      final state =
+          contracts.state?.bookingId == booking.id ? contracts.state : null;
+      final paid =
+          booking.financial?.status == 'paid' ||
+          booking.financial?.status == 'settled';
+      final text =
+          !paid
+              ? 'La documentación estará disponible cuando el estado financiero lo permita.'
+              : state?.signed == true
+              ? 'Contrato firmado disponible.'
+              : state?.templatePending == true
+              ? 'El viaje está pagado. La plantilla contractual aún no está disponible.'
+              : state?.actions.viewDocument == true
+              ? 'Tu contrato está disponible para consulta.'
+              : state?.actions.generate == true
+              ? 'Tu viaje está pagado y puedes continuar con la documentación.'
+              : 'Consulta el estado de la documentación de tu viaje.';
+      return _Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Documentación contractual', style: _title),
+            const SizedBox(height: 7),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.description_outlined,
+                  color: ClientThemeColors.accent,
+                ),
+                const SizedBox(width: 9),
+                Expanded(child: Text(text)),
+              ],
+            ),
+            if (contracts.loading && state == null) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(),
+            ],
+            if (contracts.error != null && state == null) ...[
+              const SizedBox(height: 6),
+              Text(
+                contracts.error!,
+                style: TextStyle(color: context.clientPalette.textSecondary),
+              ),
+            ],
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed:
+                    () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        settings: const RouteSettings(
+                          name: '/cliente/empty-legs/contrato',
+                        ),
+                        builder:
+                            (_) => EmptyLegContractScreen(
+                              bookingId: booking.id,
+                              account: account,
+                              booking: booking,
+                            ),
+                      ),
+                    ),
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: const Text('Consultar documentación'),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _RescheduleProposals extends StatelessWidget {

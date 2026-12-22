@@ -9,6 +9,64 @@ import 'package:red_sky/core/cliente_api.dart';
 import 'package:red_sky/providers/proveedor_autenticacion.dart';
 
 void main() {
+  group('AuthProvider sign in', () {
+    test(
+      'wrong credentials do not expire/clear a session and repeated attempts stay signed out',
+      () async {
+        var calls = 0;
+        var expirationCalls = 0;
+        final storage = MemorySessionStorage(null);
+        final api = _api((request) async {
+          if (request.url.path == '/api/v1/auth/login') {
+            calls++;
+            return _json(401, {'message': 'Unauthenticated.'});
+          }
+          throw StateError('Unexpected request');
+        });
+        api.setUnauthorizedHandler(() async => expirationCalls++);
+        final provider = AuthProvider(api: api, sessionStorage: storage);
+        await provider.signIn(email: 'person@example.test', password: 'wrong');
+        await provider.signIn(email: 'person@example.test', password: 'wrong');
+        expect(calls, 2);
+        expect(expirationCalls, 0);
+        expect(storage.token, isNull);
+        expect(
+          provider.errorMessage,
+          'Correo electrónico o contraseña incorrectos.',
+        );
+        provider.dispose();
+      },
+    );
+
+    test(
+      'login server failure is distinct and later successful login works',
+      () async {
+        var calls = 0;
+        final storage = MemorySessionStorage(null);
+        final provider = AuthProvider(
+          api: _api((request) async {
+            calls++;
+            if (calls == 1) return _json(500, {'message': 'internal'});
+            return _json(
+              200,
+              _sessionPayload('client')..['token'] = 'login-token',
+            );
+          }),
+          sessionStorage: storage,
+        );
+        await provider.signIn(email: 'person@example.test', password: 'pw');
+        expect(
+          provider.errorMessage,
+          'El servidor no está disponible por el momento.',
+        );
+        await provider.signIn(email: 'person@example.test', password: 'pw');
+        expect(provider.isAuthenticated, isTrue);
+        expect(storage.token, 'login-token');
+        provider.dispose();
+      },
+    );
+  });
+
   group('AuthProvider bootstrap', () {
     test(
       'restores a client session from the canonical effective role',

@@ -435,6 +435,23 @@ class _LoginCard extends StatelessWidget {
               ),
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 250),
+                layoutBuilder: (currentChild, previousChildren) {
+                  final currentKey = currentChild?.key;
+                  final seen = <Key?>{if (currentKey != null) currentKey};
+                  final outgoing = <Widget>[];
+                  for (final child in previousChildren) {
+                    if (child.key == null || seen.add(child.key)) {
+                      outgoing.add(child);
+                    }
+                  }
+                  return Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      ...outgoing,
+                      if (currentChild != null) currentChild,
+                    ],
+                  );
+                },
                 child:
                     errorMessage == null
                         ? const SizedBox(height: 8)

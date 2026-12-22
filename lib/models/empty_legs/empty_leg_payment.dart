@@ -7,6 +7,15 @@ String _paymentString(Object? value, {String fallback = ''}) =>
 DateTime? _paymentDate(Object? value) =>
     value is String ? DateTime.tryParse(value)?.toUtc() : null;
 
+Map<Object?, Object?> _paymentActions(Object? value) {
+  // Laravel encodes an empty PHP array as JSON [] and a populated associative
+  // array as an object. Accept both wire representations without weakening
+  // action validation.
+  if (value is Map) return value;
+  if (value is List && value.isEmpty) return const {};
+  return const {};
+}
+
 class EmptyLegPaymentAction {
   const EmptyLegPaymentAction({required this.amountMinor});
 
@@ -46,7 +55,7 @@ class EmptyLegPaymentAvailability {
       balanceDueAt = _paymentDate(json['balance_due_at']),
       serverTime = _paymentDate(json['server_time']),
       actions = Map.unmodifiable({
-        for (final entry in (json['actions'] as Map? ?? const {}).entries)
+        for (final entry in _paymentActions(json['actions']).entries)
           if (entry.value is Map<String, dynamic> &&
               (entry.value as Map<String, dynamic>)['allowed'] == true)
             entry.key.toString(): EmptyLegPaymentAction.fromJson(

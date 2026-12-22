@@ -8,11 +8,13 @@ import '../models/empty_legs/empty_leg_booking.dart';
 import '../models/empty_legs/empty_leg_payment.dart';
 import '../services/servicio_pagos_empty_legs.dart';
 import 'proveedor_autenticacion.dart';
+import '../screens/cliente/tema_cliente.dart';
 
 abstract interface class EmptyLegPaymentSheet {
   Future<bool> present({
     required String publishableKey,
     required String clientSecret,
+    bool production = false,
   });
 }
 
@@ -24,8 +26,10 @@ class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
   Future<bool> present({
     required String publishableKey,
     required String clientSecret,
+    bool production = false,
   }) async {
-    if (!RegExp(r'^pk_test_[A-Za-z0-9]+$').hasMatch(publishableKey)) {
+    final mode = production ? 'live' : 'test';
+    if (!RegExp('^pk_${mode}_[A-Za-z0-9]+\$').hasMatch(publishableKey)) {
       throw const EmptyLegPaymentSheetException(
         'La clave pública de Stripe no es válida para este ambiente.',
       );
@@ -36,6 +40,7 @@ class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
       );
     }
     _presenting = true;
+    var operation = 'configuración de Stripe';
     try {
       if (_configuredPublishableKey != publishableKey) {
         Stripe.publishableKey = publishableKey;
@@ -43,23 +48,55 @@ class StripeEmptyLegPaymentSheet implements EmptyLegPaymentSheet {
         await Stripe.instance.applySettings();
         _configuredPublishableKey = publishableKey;
       }
+      operation = 'initPaymentSheet';
       await Stripe.instance.initPaymentSheet(
         paymentSheetParameters: SetupPaymentSheetParameters(
           paymentIntentClientSecret: clientSecret,
-          merchantDisplayName: 'Red Sky',
+          merchantDisplayName: 'Red Sky Group',
+          primaryButtonLabel: 'Pagar',
           returnURL: 'redsky://cliente/empty-leg-payment',
           allowsDelayedPaymentMethods: false,
           style: ThemeMode.dark,
+          appearance: const PaymentSheetAppearance(
+            colors: PaymentSheetAppearanceColors(
+              primary: ClientThemeColors.accent,
+              background: ClientThemeColors.bg,
+              componentBackground: ClientThemeColors.surface,
+              componentBorder: ClientThemeColors.border,
+              componentText: ClientThemeColors.text,
+              primaryText: ClientThemeColors.text,
+              secondaryText: ClientThemeColors.muted,
+              placeholderText: ClientThemeColors.muted,
+              icon: ClientThemeColors.accent,
+            ),
+            shapes: PaymentSheetShape(borderRadius: 14, borderWidth: 1),
+            primaryButton: PaymentSheetPrimaryButtonAppearance(
+              colors: PaymentSheetPrimaryButtonTheme(
+                dark: PaymentSheetPrimaryButtonThemeColors(
+                  background: ClientThemeColors.accent,
+                  text: ClientThemeColors.textOnAccent,
+                  successBackgroundColor: ClientThemeColors.accent,
+                  successTextColor: ClientThemeColors.textOnAccent,
+                ),
+              ),
+              shapes: PaymentSheetPrimaryButtonShape(borderWidth: 0),
+            ),
+          ),
         ),
       );
+      operation = 'presentPaymentSheet';
       await Stripe.instance.presentPaymentSheet();
       return true;
     } on StripeException catch (error) {
       if (error.error.code == FailureCode.Canceled) return false;
+      debugPrint(
+        '[EmptyLegs Stripe] $operation falló (${error.error.code.name}).',
+      );
       throw const EmptyLegPaymentSheetException(
         'Stripe no pudo completar la hoja de pago.',
       );
-    } catch (_) {
+    } catch (error) {
+      debugPrint('[EmptyLegs Stripe] $operation falló (${error.runtimeType}).');
       throw const EmptyLegPaymentSheetException(
         'No pudimos abrir Stripe. Estamos verificando el intento con el servidor.',
       );
@@ -79,18 +116,15 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     EmptyLegPaymentApi? service,
     EmptyLegPaymentJournalStore? journal,
     EmptyLegPaymentSheet? sheet,
-    EmptyLegPaymentRuntime runtime = EmptyLegPaymentRuntime.fromBuild,
     Future<void> Function(Duration)? delay,
   }) : _service = service ?? EmptyLegPaymentService(),
        _journal = journal ?? EmptyLegPaymentIntentJournal(),
        _sheet = sheet ?? StripeEmptyLegPaymentSheet(),
-       _runtime = runtime,
        _delay = delay ?? Future<void>.delayed;
 
   final EmptyLegPaymentApi _service;
   final EmptyLegPaymentJournalStore _journal;
   final EmptyLegPaymentSheet _sheet;
-  final EmptyLegPaymentRuntime _runtime;
   final Future<void> Function(Duration) _delay;
   AuthProvider? _auth;
   String? _account;
@@ -103,7 +137,6 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   EmptyLegPaymentAttempt? currentPayment;
   EmptyLegBooking? confirmedBooking;
   EmptyLegBooking? bookingSnapshot;
-  bool recoverableActiveAttempt = false;
   bool availabilityFresh = false;
   String? errorMessage;
   String? historyErrorMessage;
@@ -115,10 +148,10 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   bool get paymentSheetConfigured =>
       availabilityFresh &&
       availability?.paymentsAvailable == true &&
-      _runtimeWithApiHost().allowsTestPayments;
+      _runtimeWithApiHost().allowsPayments;
   bool get canRecoverPayment =>
       availability?.paymentsEnabled == true &&
-      _runtimeWithApiHost().allowsTestPayments;
+      _runtimeWithApiHost().allowsPayments;
   String? get financialReviewCode =>
       currentPayment?.failureCode == 'creation_outcome_uncertain'
           ? currentPayment?.failureCode
@@ -153,7 +186,6 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     currentPayment = null;
     confirmedBooking = null;
     bookingSnapshot = null;
-    recoverableActiveAttempt = false;
     errorMessage = statusMessage = null;
     historyErrorMessage = null;
     notifyListeners();
@@ -205,21 +237,6 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       availabilityFresh = true;
       final active = availability!.activeAttempt;
       currentPayment = active;
-      recoverableActiveAttempt = false;
-      if (active != null) {
-        final journal = await _journal.read(account, bookingId, active.purpose);
-        if (!_current(epoch, account)) return;
-        recoverableActiveAttempt =
-            journal != null &&
-            (journal['payment_id'] == null ||
-                journal['payment_id'] == active.id);
-        if (journal != null && journal['payment_id'] != active.id) {
-          await _journal.write(account, bookingId, active.purpose, {
-            ...journal,
-            'payment_id': active.id,
-          });
-        }
-      }
     } catch (failure) {
       if (_current(epoch, account)) errorMessage = _safeError(failure);
     } finally {
@@ -248,7 +265,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
       availability = fresh;
       availabilityFresh = true;
       final runtime = _runtimeWithApiHost();
-      if (!fresh.paymentsEnabled || !runtime.allowsTestPayments) {
+      if (!fresh.paymentsEnabled || !runtime.allowsPayments) {
         throw const EmptyLegPaymentSheetException(
           'Los pagos no están disponibles en este momento o su configuración no es válida.',
         );
@@ -341,6 +358,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
         await _sheet.present(
           publishableKey: runtime.publishableKey,
           clientSecret: secret,
+          production: runtime.productionHost,
         );
       } on EmptyLegPaymentSheetException catch (failure) {
         // PaymentSheet can fail after Stripe has received the confirmation.
@@ -387,19 +405,12 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     statusMessage = null;
     notifyListeners();
     try {
-      final booking = await _service.booking(bookingId);
-      if (!_current(epoch, account)) return;
-      if (booking.status != EmptyLegBookingStatus.held) {
-        throw const EmptyLegPaymentSheetException(
-          'La reservación ya no permite recuperar este intento.',
-        );
-      }
       final fresh = await _service.availability(bookingId);
       if (!_current(epoch, account)) return;
       availability = fresh;
       availabilityFresh = true;
       final runtime = _runtimeWithApiHost();
-      if (!fresh.paymentsEnabled || !runtime.allowsTestPayments) {
+      if (!fresh.paymentsEnabled || !runtime.allowsPayments) {
         throw const EmptyLegPaymentSheetException(
           'La recuperación de pagos está deshabilitada o su configuración no es válida.',
         );
@@ -447,6 +458,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
         await _sheet.present(
           publishableKey: runtime.publishableKey,
           clientSecret: secret,
+          production: runtime.productionHost,
         );
       } on EmptyLegPaymentSheetException catch (failure) {
         statusMessage = failure.message;
@@ -467,7 +479,6 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     return EmptyLegPaymentRuntime(
       enabled: availability?.paymentsEnabled == true,
       publishableKey: availability?.stripePublishableKey ?? '',
-      appEnvironment: _runtime.appEnvironment,
       apiHost: _service.apiHost,
     );
   }
