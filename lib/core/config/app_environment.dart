@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'flutter_test_mode.dart';
 import 'integration_target_guard.dart';
 
-enum AppEnvironmentName { development, staging, production }
+enum AppEnvironmentName { development, staging, debugCommercial, production }
 
 class AppEnvironment {
   const AppEnvironment._({required this.name, required this.apiBaseUrl});
@@ -11,8 +11,8 @@ class AppEnvironment {
   static const productionApiBaseUrl =
       'https://uber-aviones.onrender.com/api/v1';
 
-  /// Set this once an authorized, isolated Laravel DEMO API URL is supplied.
-  /// An empty value makes the normal Debug app stop with a clear message.
+  /// Debug defaults to the commercial Laravel API. DEMO is opt-in through
+  /// BACKEND_ENVIRONMENT=demo and then requires an explicit valid URL.
   static const configuredDemoApiBaseUrl = '';
 
   static final AppEnvironment current = resolve(
@@ -29,6 +29,10 @@ class AppEnvironment {
       'DEMO_API_BASE_URL',
       defaultValue: '',
     ),
+    backendEnvironment: const String.fromEnvironment(
+      'BACKEND_ENVIRONMENT',
+      defaultValue: '',
+    ),
     unitTestMode: isFlutterTestMode,
   );
 
@@ -38,7 +42,12 @@ class AppEnvironment {
   bool get isProduction => name == AppEnvironmentName.production;
   bool get showsEnvironmentBadge => !isProduction;
   bool get allowsDiagnosticLogs => name == AppEnvironmentName.development;
-  String get label => isProduction ? 'PRODUCTION' : 'DEMO';
+  String get label => switch (name) {
+    AppEnvironmentName.production => 'PRODUCTION',
+    AppEnvironmentName.debugCommercial => 'DEBUG · BACKEND COMERCIAL',
+    AppEnvironmentName.staging => 'STAGING',
+    AppEnvironmentName.development => 'DEMO',
+  };
 
   /// Resolves build targets centrally so Debug can never silently use LIVE and
   /// Release can never be redirected by a development dart-define.
@@ -49,6 +58,7 @@ class AppEnvironment {
     String apiBaseUrlOverride = '',
     String demoApiBaseUrlOverride = '',
     String configuredDemoApiBaseUrl = AppEnvironment.configuredDemoApiBaseUrl,
+    String backendEnvironment = '',
     bool unitTestMode = false,
   }) {
     if (isRelease) {
@@ -60,25 +70,40 @@ class AppEnvironment {
 
     final explicitUrl = apiBaseUrlOverride.trim();
     final demoUrl = demoApiBaseUrlOverride.trim();
-    final rawUrl =
-        integrationTest
-            ? explicitUrl
-            : explicitUrl.isNotEmpty
-            ? explicitUrl
-            : demoUrl.isNotEmpty
-            ? demoUrl
-            : configuredDemoApiBaseUrl.trim();
-
-    if (rawUrl.isEmpty && unitTestMode) {
+    final useDemo = backendEnvironment.trim().toLowerCase() == 'demo';
+    if (backendEnvironment.trim().isNotEmpty &&
+        !useDemo &&
+        backendEnvironment.trim().toLowerCase() != 'commercial') {
+      throw StateError('BACKEND_ENVIRONMENT debe ser demo o commercial.');
+    }
+    if (useDemo && explicitUrl.isNotEmpty) {
+      throw StateError(
+        'Para DEMO configura DEMO_API_BASE_URL, no API_BASE_URL.',
+      );
+    }
+    if (!useDemo && demoUrl.isNotEmpty && explicitUrl.isEmpty) {
+      throw StateError('DEMO_API_BASE_URL requiere BACKEND_ENVIRONMENT=demo.');
+    }
+    if (unitTestMode && explicitUrl.isEmpty && !useDemo) {
       return const AppEnvironment._(
         name: AppEnvironmentName.development,
         apiBaseUrl: 'https://127.0.0.1:9/api/v1',
       );
     }
+    final rawUrl =
+        integrationTest
+            ? explicitUrl
+            : useDemo
+            ? demoUrl.isNotEmpty
+                ? demoUrl
+                : configuredDemoApiBaseUrl.trim()
+            : explicitUrl.isNotEmpty
+            ? explicitUrl
+            : productionApiBaseUrl;
+
     if (rawUrl.isEmpty) {
-      return const AppEnvironment._(
-        name: AppEnvironmentName.production,
-        apiBaseUrl: productionApiBaseUrl,
+      throw StateError(
+        'Backend de Debug no configurado. Entorno DEMO no configurado.',
       );
     }
 
@@ -87,7 +112,12 @@ class AppEnvironment {
             ? IntegrationTargetGuard.requireLoopbackApiBaseUrl(rawUrl)
             : _validateDevelopmentUrl(rawUrl);
     return AppEnvironment._(
-      name: AppEnvironmentName.development,
+      name:
+          useDemo || integrationTest
+              ? AppEnvironmentName.development
+              : rawUrl == productionApiBaseUrl
+              ? AppEnvironmentName.debugCommercial
+              : AppEnvironmentName.development,
       apiBaseUrl: safeUrl,
     );
   }

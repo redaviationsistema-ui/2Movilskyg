@@ -3,42 +3,51 @@ import 'package:red_sky/core/config/app_environment.dart';
 
 void main() {
   group('AppEnvironment Debug', () {
-    test('uses the centrally configured DEMO URL without per-run defines', () {
-      final environment = AppEnvironment.resolve(
-        isRelease: false,
-        configuredDemoApiBaseUrl: 'https://laravel-demo.example.test/api/v1/',
-      );
+    test('defaults Debug to commercial API without per-run defines', () {
+      final environment = AppEnvironment.resolve(isRelease: false);
 
-      expect(
-        environment.apiBaseUrl,
-        'https://laravel-demo.example.test/api/v1',
-      );
-      expect(environment.name, AppEnvironmentName.development);
-      expect(environment.label, 'DEMO');
+      expect(environment.apiBaseUrl, AppEnvironment.productionApiBaseUrl);
+      expect(environment.name, AppEnvironmentName.debugCommercial);
+      expect(environment.label, 'DEBUG · BACKEND COMERCIAL');
       expect(environment.showsEnvironmentBadge, isTrue);
     });
 
     test('allows a development URL override', () {
       final environment = AppEnvironment.resolve(
         isRelease: false,
-        apiBaseUrlOverride: 'https://custom-demo.example.test/api/v1',
-        configuredDemoApiBaseUrl: 'https://laravel-demo.example.test/api/v1',
+        backendEnvironment: 'commercial',
+        apiBaseUrlOverride: 'https://custom-commercial.example.test/api/v1',
       );
 
-      expect(environment.apiBaseUrl, 'https://custom-demo.example.test/api/v1');
+      expect(
+        environment.apiBaseUrl,
+        'https://custom-commercial.example.test/api/v1',
+      );
     });
 
-    test('does not fall back to production when DEMO URL is missing', () {
+    test('allows explicit commercial backend selection in Debug', () {
+      final environment = AppEnvironment.resolve(
+        isRelease: false,
+        backendEnvironment: 'commercial',
+        apiBaseUrlOverride: AppEnvironment.productionApiBaseUrl,
+      );
+
+      expect(environment.apiBaseUrl, AppEnvironment.productionApiBaseUrl);
+      expect(environment.isProduction, isFalse);
+      expect(environment.showsEnvironmentBadge, isTrue);
+    });
+
+    test('explicit DEMO selection fails when its URL is missing', () {
       expect(
-        () => AppEnvironment.resolve(isRelease: false),
+        () => AppEnvironment.resolve(
+          isRelease: false,
+          backendEnvironment: 'demo',
+        ),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            allOf(
-              contains('Entorno DEMO no configurado'),
-              contains('No se utilizará'),
-            ),
+            contains('Entorno DEMO no configurado'),
           ),
         ),
       );

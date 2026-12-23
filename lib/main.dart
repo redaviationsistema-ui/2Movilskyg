@@ -74,7 +74,7 @@ class _EnvironmentNotConfiguredApp extends StatelessWidget {
               const Icon(Icons.cloud_off, size: 42),
               const SizedBox(height: 16),
               const Text(
-                'Entorno DEMO no configurado',
+                'Backend de Debug no configurado',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
@@ -387,20 +387,6 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
       themeMode: ThemeMode.system,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
-      builder: (context, child) {
-        if (!AppEnvironment.current.showsEnvironmentBadge) return child!;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            child ?? const SizedBox.shrink(),
-            Positioned(
-              top: MediaQuery.paddingOf(context).top + 8,
-              right: 12,
-              child: const IgnorePointer(child: _DemoEnvironmentBadge()),
-            ),
-          ],
-        );
-      },
       locale: const Locale('es', 'MX'),
       supportedLocales: const [
         Locale('es', 'MX'),
@@ -415,35 +401,4 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
       home: const AuthGateScreen(),
     );
   }
-}
-
-class _DemoEnvironmentBadge extends StatelessWidget {
-  const _DemoEnvironmentBadge();
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFD166),
-      borderRadius: BorderRadius.circular(6),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x55000000),
-          blurRadius: 5,
-          offset: Offset(0, 2),
-        ),
-      ],
-    ),
-    child: const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      child: Text(
-        'DEMO',
-        style: TextStyle(
-          color: Color(0xFF1B2533),
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.8,
-        ),
-      ),
-    ),
-  );
 }
