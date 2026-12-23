@@ -10,8 +10,10 @@ import 'package:red_sky/core/auth/secure_session_storage.dart';
 import 'package:red_sky/core/cliente_api.dart';
 import 'package:red_sky/models/aeropuerto.dart';
 import 'package:red_sky/models/empty_legs/empty_leg.dart';
+import 'package:red_sky/models/empty_legs/empty_leg_booking.dart';
 import 'package:red_sky/providers/proveedor_autenticacion.dart';
 import 'package:red_sky/providers/proveedor_empty_legs.dart';
+import 'package:red_sky/providers/proveedor_reservas_empty_legs.dart';
 import 'package:red_sky/screens/cliente/empty_legs/empty_leg_format.dart';
 import 'package:red_sky/screens/cliente/empty_legs/pantalla_empty_legs.dart';
 import 'package:red_sky/services/servicio_empty_legs.dart';
@@ -85,7 +87,45 @@ Map<String, dynamic> account(String role) => {
   },
 };
 
+class _NotifyingBookingProvider extends EmptyLegBookingProvider {
+  @override
+  bool get historyFullyLoaded => true;
+
+  @override
+  Future<void> loadAllHistory() async => notifyListeners();
+}
+
 void main() {
+  test(
+    'horarios usan IANA local, cambios estacionales y días de aeropuerto',
+    () {
+      final departure = emptyLegLocalDateTime(
+        DateTime.parse('2024-03-10T06:30:00Z'),
+        'America/New_York',
+      );
+      final arrival = emptyLegLocalDateTime(
+        DateTime.parse('2024-03-10T07:30:00Z'),
+        'America/New_York',
+      );
+      expect(departure?.timeLabel, '01:30');
+      expect(arrival?.timeLabel, '03:30');
+      expect(departure?.zoneLabel, 'GMT−5');
+      expect(arrival?.zoneLabel, 'GMT−4');
+      expect(departure?.isSameLocalDay(arrival!), isTrue);
+      final losAngeles = emptyLegLocalDateTime(
+        DateTime.parse('2024-01-02T01:30:00Z'),
+        'America/Los_Angeles',
+      );
+      expect(losAngeles?.dateLabel, 'Lunes, 1 de enero de 2024');
+      expect(losAngeles?.timeLabel, '17:30');
+      expect(
+        emptyLegDuration(const Duration(hours: 27, minutes: 5)),
+        '1 d 3 h 05 min',
+      );
+      expect(emptyLegDate(null, 'America/Los_Angeles'), '—');
+    },
+  );
+
   test('tipos, campos opcionales, UTC, duración, moneda y redondeo', () {
     final leg = EmptyLeg.fromJson(flight(1))!;
     expect(leg.departure!.isUtc, isTrue);
@@ -158,16 +198,13 @@ void main() {
     expect(emptyLegMoney(123, 'XYZ'), contains('unidades menores'));
     expect(
       emptyLegDate(leg.departure, leg.origin!.timezone),
-      contains('10:00 · GMT-06:00'),
+      contains('10:00 h · GMT−6'),
     );
     expect(
       emptyLegDate(leg.arrival, leg.destination!.timezone),
-      contains('12:30 · GMT-05:00'),
+      contains('12:30 h · GMT−5'),
     );
-    expect(
-      emptyLegDate(leg.arrival, 'inválida'),
-      contains('17:30 · GMT+00:00 · UTC'),
-    );
+    expect(emptyLegDate(leg.arrival, 'inválida'), contains('17:30 h · UTC'));
     final selectedZoneLeg =
         EmptyLeg.fromJson({
           ...flight(9),
@@ -322,6 +359,25 @@ void main() {
     var unavailable = false;
     var listCalls = 0;
     var detailCalls = 0;
+    final longRouteFlight =
+        flight(1)
+          ..['origin_airport'] = {
+            'id': 7,
+            'city': 'San Miguel de Allende',
+            'iata': 'SMA',
+            'timezone': 'America/Mexico_City',
+          }
+          ..['destination_airport'] = {
+            'id': 8,
+            'city': 'Puerto Escondido, Oaxaca',
+            'iata': 'PXM',
+            'timezone': 'America/Mexico_City',
+          }
+          ..['publication'] = {
+            ...(flight(1)['publication'] as Map<String, dynamic>),
+            'currency': 'EUR',
+            'can_book': true,
+          };
     final api = client((request) async {
       final path = request.url.path;
       if (path.endsWith('/auth/me')) return response(account('client'));
@@ -333,30 +389,53 @@ void main() {
       expect(path, endsWith('/empty-legs'));
       listCalls++;
       return response({
-        'empty_legs': unavailable ? [] : [flight(1)],
+        'empty_legs': unavailable ? [] : [longRouteFlight],
         'next_after_id': null,
       });
     });
     final auth = AuthProvider(api: api, sessionStorage: _Session());
+    final bookings = _NotifyingBookingProvider();
     addTearDown(auth.dispose);
+    addTearDown(bookings.dispose);
     await tester.runAsync(auth.bootstrapSession);
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
         value: auth,
-        child: MaterialApp(
-          home: EmptyLegCatalogScreen(
-            createProvider:
-                () => EmptyLegProvider(service: EmptyLegService(api: api)),
+        child: ChangeNotifierProvider<EmptyLegBookingProvider>.value(
+          value: bookings,
+          child: MaterialApp(
+            home: EmptyLegCatalogScreen(
+              createProvider:
+                  () => EmptyLegProvider(service: EmptyLegService(api: api)),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Asientos ofrecidos · 3'), findsNothing);
-    expect(find.text('Lugares disponibles · 3'), findsOneWidget);
-    expect(find.text('Apartados no habilitados'), findsOneWidget);
+    expect(find.text('Consultando tus viajes'), findsNothing);
     expect(find.text('Agotado'), findsNothing);
-    expect(find.text('2,450.00 MXN por asiento'), findsOneWidget);
+    expect(find.text('3 asientos'), findsOneWidget);
+    expect(find.text('Vuelos disponibles'), findsOneWidget);
+    expect(find.text('San Miguel de Allende'), findsOneWidget);
+    expect(find.text('Puerto Escondido, Oaxaca'), findsOneWidget);
+    expect(find.textContaining('EUR'), findsOneWidget);
+    expect(find.text('Filtros'), findsNothing);
+    final search = find.byType(TextField).first;
+    await tester.enterText(search, 'pxm');
+    await tester.pumpAndSettle();
+    expect(find.text('Puerto Escondido, Oaxaca'), findsOneWidget);
+    await tester.enterText(search, 'ciudad inexistente');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('No encontramos vuelos disponibles en este momento'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Limpiar búsqueda'));
+    await tester.pumpAndSettle();
+    expect(find.text('San Miguel de Allende'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.ensureVisible(find.text('Ver vuelo'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Ver vuelo'));
@@ -365,10 +444,107 @@ void main() {
     expect(detailCalls, 1);
     await tester.tap(find.text('Volver al catálogo'));
     await tester.pumpAndSettle();
-    expect(find.text('No hay Empty Legs para esta búsqueda.'), findsOneWidget);
+    expect(
+      find.text('No encontramos vuelos disponibles en este momento'),
+      findsOneWidget,
+    );
     expect(listCalls, greaterThan(1));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'reservación propia no ofrece opciones ni abre detalle del vuelo',
+    (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = client((request) async {
+        if (request.url.path.endsWith('/auth/me')) {
+          return response(account('client'));
+        }
+        expect(request.url.path, endsWith('/empty-legs'));
+        return response({
+          'empty_legs': [flight(1)],
+          'next_after_id': null,
+        });
+      });
+      final auth = AuthProvider(api: api, sessionStorage: _Session());
+      final bookings =
+          _NotifyingBookingProvider()
+            ..history = [
+              EmptyLegBooking.fromJson({
+                'id': 42,
+                'folio': 'EL-42-OWN',
+                'quantity': 1,
+                'status': 'confirmed',
+                'expires_at': '2035-06-10T15:00:00Z',
+                'currency': 'MXN',
+                'unit_price_minor': 245000,
+                'total_minor': 245000,
+                'deposit_percent': 50,
+                'deposit_minor': 122500,
+                'balance_minor': 122500,
+                'actions': [],
+                'financial': {
+                  'status': 'partially_paid',
+                  'paid_minor': 122500,
+                  'net_paid_minor': 122500,
+                  'outstanding_minor': 122500,
+                },
+                'empty_leg': flight(1),
+                'passengers': [
+                  {'position': 1, 'full_name': 'Pasajera Prueba'},
+                ],
+              }),
+            ];
+      addTearDown(auth.dispose);
+      addTearDown(bookings.dispose);
+      await tester.runAsync(auth.bootstrapSession);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: auth,
+          child: ChangeNotifierProvider<EmptyLegBookingProvider>.value(
+            value: bookings,
+            child: MaterialApp(
+              home: EmptyLegCatalogScreen(
+                createProvider:
+                    () => EmptyLegProvider(service: EmptyLegService(api: api)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mis reservaciones'), findsOneWidget);
+      expect(find.text('Vuelos disponibles'), findsOneWidget);
+      expect(
+        find.text('No encontramos vuelos disponibles en este momento'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Mis reservaciones'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ver opciones del vuelo'), findsNothing);
+      expect(find.text('Ver vuelo'), findsNothing);
+      expect(find.text('10:00'), findsOneWidget);
+      expect(find.text('12:30'), findsOneWidget);
+      expect(find.text('50% pagado'), findsOneWidget);
+      expect(find.text('Importe total'), findsNothing);
+      expect(find.text('10 jun'), findsOneWidget);
+      expect(find.text('Ver resumen'), findsOneWidget);
+      expect(find.text('Gestionar mi viaje'), findsNothing);
+      expect(find.text('MEX'), findsNothing);
+      expect(find.text('Citation'), findsNothing);
+      expect(find.textContaining('Pasajeros'), findsNothing);
+      await tester.tap(find.text('Ver resumen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Gestionar mi viaje'), findsOneWidget);
+      expect(find.text('Importe total'), findsNothing);
+      expect(find.textContaining('Pasajeros'), findsNothing);
+      expect(find.text('Agotado'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test(
     'un 401 real del cliente HTTP elimina catálogo, cursor y sesión',

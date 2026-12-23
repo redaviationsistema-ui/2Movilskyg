@@ -37,6 +37,17 @@ void main() {
 
       expect(find.text('Ciudad de México'), findsOneWidget);
       expect(find.text('Cancún'), findsOneWidget);
+      final outlinedCard = find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).border is Border &&
+            ((widget.decoration! as BoxDecoration).border! as Border)
+                    .top
+                    .color ==
+                Colors.white.withValues(alpha: .38),
+      );
+      expect(outlinedCard, findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'viewport width $width');
     }
   });

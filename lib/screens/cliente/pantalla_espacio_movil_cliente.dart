@@ -90,11 +90,12 @@ class _ClientMobileWorkspaceScreenState
 
     final screens = [
       ReservationScreen(
-        showEmptyLegs: true,
+        showEmptyLegs: false,
         key: ValueKey('reservation-$_searchSession'),
         userInitial: userInitial,
         onQuoteReady: () => unawaited(_openResults(userInitial)),
       ),
+      const EmptyLegCatalogScreen(),
       _buildTripsScreen(activeRequest),
       ClientLiveProfileScreen(
         showBackButton: false,
@@ -116,11 +117,11 @@ class _ClientMobileWorkspaceScreenState
         onSelect: (index) {
           setState(() {
             _selectedIndex = index;
-            if (index == 1) {
+            if (index == 2) {
               _tripsStage = _TripsStage.list;
             }
           });
-          if (index == 1) {
+          if (index == 2) {
             unawaited(_refreshTripsWorkspaceIfVisible(force: true));
           }
         },
@@ -129,7 +130,7 @@ class _ClientMobileWorkspaceScreenState
   }
 
   Future<void> _refreshTripsWorkspaceIfVisible({required bool force}) async {
-    if (!mounted || _selectedIndex != 1) return;
+    if (!mounted || _selectedIndex != 2) return;
     final auth = context.read<AuthProvider>();
     if (!auth.isAuthenticated) return;
     await context.read<ReservationProvider>().loadClientWorkspaceData(
@@ -169,7 +170,7 @@ class _ClientMobileWorkspaceScreenState
     final createdRequest = requestId?.trim().isNotEmpty ?? false;
     setState(() {
       if (createdRequest) {
-        _selectedIndex = 1;
+        _selectedIndex = 2;
         _tripsStage = _TripsStage.confirmation;
         _selectedRequestId = requestId;
       } else {
@@ -213,7 +214,7 @@ class _ClientMobileWorkspaceScreenState
               activeRequest,
             );
             setState(() {
-              _selectedIndex = 1;
+              _selectedIndex = 2;
               _selectedRequestId = _preferredRequestId(refreshedRequest);
               _tripsStage = _TripsStage.list;
             });
@@ -231,7 +232,7 @@ class _ClientMobileWorkspaceScreenState
           },
           onOpenTrips: () {
             setState(() {
-              _selectedIndex = 1;
+              _selectedIndex = 2;
               _tripsStage = _TripsStage.list;
             });
           },
@@ -245,7 +246,7 @@ class _ClientMobileWorkspaceScreenState
             );
             setState(() {
               _selectedRequestId = _preferredRequestId(refreshedRequest);
-              _selectedIndex = 1;
+              _selectedIndex = 2;
               _tripsStage = _TripsStage.list;
             });
           },
@@ -310,7 +311,7 @@ class _ClientMobileWorkspaceScreenState
                 if (!mounted) return;
                 if (openMembershipAfter) {
                   setState(() {
-                    _selectedIndex = 2;
+                    _selectedIndex = 3;
                   });
                 }
               },
@@ -410,7 +411,7 @@ class _ClientMobileWorkspaceScreenState
       _tripsStage =
           restoredStage.isEmpty ? _TripsStage.list : restoredStage.first;
       _selectedIndex =
-          _tripsStage == _TripsStage.list && _selectedRequestId == null ? 0 : 1;
+          _tripsStage == _TripsStage.list && _selectedRequestId == null ? 0 : 2;
     });
     for (final payload
         in PushNotificationsService.takePendingOpenedMessages()) {
@@ -474,7 +475,7 @@ class _ClientMobileWorkspaceScreenState
       }
       setState(() {
         _selectedRequestId = reservationId;
-        _selectedIndex = 1;
+        _selectedIndex = 2;
         _tripsStage = _TripsStage.confirmation;
       });
       await _persistCurrentFlow(request: exactRequest);

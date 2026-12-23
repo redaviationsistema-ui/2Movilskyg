@@ -80,6 +80,29 @@ EmptyLegBookingProvider _provider(_Journal journal, MockClientHandler handler) {
 
 void main() {
   test(
+    'carga todo el historial paginado antes de resolver titularidad',
+    () async {
+      final requestedPages = <int>[];
+      final provider = _provider(_Journal(), (request) async {
+        final page = int.parse(request.url.queryParameters['page']!);
+        requestedPages.add(page);
+        return _json({
+          'bookings': {
+            'data': [_booking(id: 40 + page)],
+            'current_page': page,
+            'last_page': 2,
+          },
+        });
+      });
+      await provider.bindAccount('a');
+      await Future.wait([provider.loadAllHistory(), provider.loadAllHistory()]);
+      expect(requestedPages, [1, 2]);
+      expect(provider.history.map((booking) => booking.id), [41, 42]);
+      expect(provider.historyFullyLoaded, isTrue);
+    },
+  );
+
+  test(
     'inventario distingue cero, ofrecidos y can_book falso con cupo disponible',
     () {
       final inventory = EmptyLegInventory.fromJson({

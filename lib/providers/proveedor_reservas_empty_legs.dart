@@ -28,6 +28,7 @@ class EmptyLegBookingProvider extends ChangeNotifier {
   final EmptyLegIntentStore _store;
   final Stopwatch _elapsed = Stopwatch();
   Future<void> _journalQueue = Future.value();
+  Completer<void>? _historyLoadCompletion;
   Duration _budget = Duration.zero;
   AuthProvider? _auth;
   String? _account;
@@ -61,6 +62,7 @@ class EmptyLegBookingProvider extends ChangeNotifier {
   String? proposalError;
 
   bool get hasMore => _page < _lastPage;
+  bool get historyFullyLoaded => _lastPage > 0 && _page >= _lastPage;
   Duration get remaining {
     final value = _budget - _elapsed.elapsed;
     return value.isNegative ? Duration.zero : value;
@@ -105,6 +107,8 @@ class EmptyLegBookingProvider extends ChangeNotifier {
     loadingProposals = false;
     ++_proposalRequest;
     history = const [];
+    _historyLoadCompletion?.complete();
+    _historyLoadCompletion = null;
     _page = _lastPage = 0;
     _budget = Duration.zero;
     _elapsed.stop();
@@ -450,9 +454,10 @@ class EmptyLegBookingProvider extends ChangeNotifier {
     if (old?.id == booking.id && old?.status != booking.status) _revision++;
     detail = booking;
     detailError = null;
-    history = List.unmodifiable(
-      history.map((entry) => entry.id == booking.id ? booking : entry),
-    );
+    history = List.unmodifiable([
+      booking,
+      ...history.where((entry) => entry.id != booking.id),
+    ]);
   }
 
   Future<bool> passengers(int id, List<String> names) async {
@@ -520,6 +525,8 @@ class EmptyLegBookingProvider extends ChangeNotifier {
     }
     final epoch = _epoch;
     final request = ++_listRequest;
+    final completion = Completer<void>();
+    _historyLoadCompletion = completion;
     final target = more ? _page + 1 : 1;
     loadingHistory = !more;
     loadingMore = more;
@@ -547,12 +554,48 @@ class EmptyLegBookingProvider extends ChangeNotifier {
         loadingHistory = loadingMore = false;
         notifyListeners();
       }
+      if (identical(_historyLoadCompletion, completion)) {
+        _historyLoadCompletion = null;
+      }
+      if (!completion.isCompleted) completion.complete();
+    }
+  }
+
+  Future<void>? _historyDrain;
+
+  Future<void> loadAllHistory() {
+    if (_disposed || _account == null || historyFullyLoaded) {
+      return Future<void>.value();
+    }
+    final active = _historyDrain;
+    if (active != null) return active;
+    late final Future<void> operation;
+    operation = _drainHistory().whenComplete(() {
+      if (identical(_historyDrain, operation)) _historyDrain = null;
+    });
+    _historyDrain = operation;
+    return operation;
+  }
+
+  Future<void> _drainHistory() async {
+    if (_account == null || _disposed) return;
+    if (loadingHistory || loadingMore) {
+      await _historyLoadCompletion?.future;
+    }
+    if (_page == 0 || historyError != null) await loadHistory();
+    while (!_disposed && _account != null && hasMore && historyError == null) {
+      await loadHistory(more: true);
+      if (loadingHistory || loadingMore) {
+        await _historyLoadCompletion?.future;
+      }
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _historyLoadCompletion?.complete();
+    _historyLoadCompletion = null;
     _auth?.removeListener(_syncAccount);
     SessionCleanupRegistry.unregister(_clearForLogout);
     _elapsed.stop();

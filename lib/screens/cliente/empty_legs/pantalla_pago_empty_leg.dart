@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -13,6 +12,7 @@ import '../../../providers/proveedor_pagos_empty_legs.dart';
 import '../../../providers/proveedor_contratos_empty_legs.dart';
 import '../tema_cliente.dart';
 import 'empty_leg_components.dart';
+import 'empty_leg_format.dart';
 import 'pantalla_contrato_empty_leg.dart';
 
 String emptyLegPaymentAmount(int minor, String currency) {
@@ -210,18 +210,6 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
           availability.financialStatus,
           availability.outstandingMinor,
         );
-    final isDepositReceived =
-        availability?.financialStatus == 'partially_paid' &&
-        availability!.paidMinor > 0 &&
-        availability.outstandingMinor > 0;
-    final isProcessing =
-        availability?.financialStatus == 'processing' ||
-        (active != null &&
-            const {
-              'creating',
-              'pending',
-              'processing',
-            }.contains(active.status));
     final holdExpired = emptyLegPaymentHoldExpired(
       availability?.bookingStatus ?? 'unknown',
       availability?.expiresAt,
@@ -245,7 +233,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
       child: Scaffold(
         backgroundColor: EmptyLegDesignTokens.background,
         appBar: AppBar(
-          title: const Text('Pago de tu viaje'),
+          title: const Text('Pagos de mi viaje'),
           actions: [
             IconButton(
               tooltip: 'Actualizar estado',
@@ -287,34 +275,6 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                                   (contractState?.signed == true ||
                                       contractState?.signedDocumentAvailable ==
                                           true),
-                            ),
-                            if (bookingSnapshot != null)
-                              _ItineraryCard(
-                                booking: bookingSnapshot,
-                                onCopyFolio: () async {
-                                  final folio = bookingSnapshot.folio;
-                                  if (folio == null || folio.isEmpty) return;
-                                  await Clipboard.setData(
-                                    ClipboardData(text: folio),
-                                  );
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Folio copiado'),
-                                      duration: Duration(seconds: 2),
-                                    ),
-                                  );
-                                },
-                              ),
-                            _PaymentStatusCard(
-                              financialStatus: availability.financialStatus,
-                              bookingStatus: availability.bookingStatus,
-                              isFullyPaid: isFullyPaid,
-                              isDepositReceived: isDepositReceived,
-                              isProcessing: isProcessing,
-                              holdExpired: holdExpired,
-                              balanceDueAt: availability.balanceDueAt,
-                              expiresAt: availability.expiresAt,
                             ),
                             _EconomicCard(
                               availability: availability,
@@ -386,10 +346,18 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                           if (state.statusMessage case final String message)
                             _PaymentNotice(text: message),
                           const SizedBox(height: 4),
-                          _PaymentHistoryCard(
-                            history: state.history,
-                            error: state.historyErrorMessage,
-                            busy: state.busy,
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed:
+                                  () => openEmptyLegPaymentHistory(
+                                    context,
+                                    bookingId: widget.bookingId,
+                                    account: widget.account,
+                                  ),
+                              icon: const Icon(Icons.receipt_long_outlined),
+                              label: const Text('Ver historial de pagos'),
+                            ),
                           ),
                         ],
                       ),
@@ -400,13 +368,6 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     );
   }
 }
-
-String _purposeLabel(String purpose) => switch (purpose) {
-  'deposit' => 'Pagar anticipo',
-  'full' => 'Pagar total',
-  'balance' => 'Liquidar saldo',
-  _ => 'Pago',
-};
 
 class _JourneyProgress extends StatelessWidget {
   const _JourneyProgress({
@@ -493,222 +454,6 @@ class _JourneyProgress extends StatelessWidget {
           backgroundColor: ClientThemeColors.darkCardSoft,
           valueColor: const AlwaysStoppedAnimation(ClientThemeColors.accent),
           borderRadius: BorderRadius.circular(4),
-        ),
-      ],
-    );
-  }
-}
-
-class _ItineraryCard extends StatelessWidget {
-  const _ItineraryCard({required this.booking, required this.onCopyFolio});
-
-  final EmptyLegBooking booking;
-  final VoidCallback onCopyFolio;
-
-  @override
-  Widget build(BuildContext context) {
-    final origin =
-        booking.leg?.origin?.city ?? booking.leg?.origin?.name ?? 'Origen';
-    final destination =
-        booking.leg?.destination?.city ??
-        booking.leg?.destination?.name ??
-        'Destino';
-    final departure = booking.leg?.departure;
-    final folio = booking.folio?.trim();
-    final shortFolio =
-        folio == null || folio.isEmpty
-            ? booking.id.toString()
-            : folio.length > 12
-            ? '${folio.substring(0, 8)}…${folio.substring(folio.length - 3)}'
-            : folio;
-    return _PaymentCard(
-      title: 'Tu vuelo',
-      children: [
-        Text(
-          '$origin → $destination',
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 5),
-        Wrap(
-          spacing: 14,
-          runSpacing: 4,
-          children: [
-            if (departure != null)
-              _CompactDetail(
-                icon: Icons.schedule_rounded,
-                text: DateFormat(
-                  'd MMM · HH:mm',
-                  'es_MX',
-                ).format(departure.toLocal()),
-              ),
-            _CompactDetail(
-              icon: Icons.flight_takeoff_rounded,
-              text: booking.leg?.aircraft?.model ?? 'Aeronave por confirmar',
-            ),
-            _CompactDetail(
-              icon: Icons.people_alt_outlined,
-              text:
-                  '${booking.quantity} ${booking.quantity == 1 ? 'pasajero' : 'pasajeros'}',
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Folio · $shortFolio',
-                style: const TextStyle(color: ClientThemeColors.muted),
-              ),
-            ),
-            IconButton(
-              onPressed: onCopyFolio,
-              tooltip: 'Copiar folio completo',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.copy_rounded, size: 18),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _CompactDetail extends StatelessWidget {
-  const _CompactDetail({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 15, color: ClientThemeColors.accent),
-      const SizedBox(width: 4),
-      Text(text, style: const TextStyle(color: ClientThemeColors.muted)),
-    ],
-  );
-}
-
-class _PaymentStatusCard extends StatelessWidget {
-  const _PaymentStatusCard({
-    required this.financialStatus,
-    required this.bookingStatus,
-    required this.isFullyPaid,
-    required this.isDepositReceived,
-    required this.isProcessing,
-    required this.holdExpired,
-    required this.balanceDueAt,
-    required this.expiresAt,
-  });
-
-  final String financialStatus, bookingStatus;
-  final bool isFullyPaid, isDepositReceived, isProcessing, holdExpired;
-  final DateTime? balanceDueAt, expiresAt;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color iconColor;
-    final IconData icon;
-    final String title;
-    final String message;
-    if (isFullyPaid) {
-      iconColor = const Color(0xFF65C98C);
-      icon = Icons.check_circle_rounded;
-      title = '¡Tu viaje está totalmente pagado!';
-      message = 'Tu reservación está confirmada. No tienes pagos pendientes.';
-    } else if (isDepositReceived) {
-      iconColor = const Color(0xFF65C98C);
-      icon = Icons.check_circle_rounded;
-      title = '¡Tu reservación está confirmada!';
-      message = 'Hemos recibido tu anticipo.';
-    } else if (isProcessing) {
-      iconColor = ClientThemeColors.accent;
-      icon = Icons.hourglass_top_rounded;
-      title = 'Tu pago está en procesamiento';
-      message = 'Estamos esperando la confirmación del servidor.';
-    } else if (holdExpired || bookingStatus == 'expired') {
-      iconColor = ClientThemeColors.muted;
-      icon = Icons.event_busy_rounded;
-      title = 'El apartado venció';
-      message = 'Consulta con el equipo si todavía puedes continuar.';
-    } else if (bookingStatus == 'cancelled') {
-      iconColor = ClientThemeColors.muted;
-      icon = Icons.event_busy_rounded;
-      title = 'Reservación cancelada';
-      message = 'Puedes revisar cualquier movimiento en el historial.';
-    } else if (financialStatus == 'review_required') {
-      iconColor = ClientThemeColors.accent;
-      icon = Icons.support_agent_rounded;
-      title = 'Tu pago está en revisión';
-      message = 'No realices otro pago mientras revisamos el movimiento.';
-    } else if (financialStatus == 'refunded') {
-      iconColor = ClientThemeColors.muted;
-      icon = Icons.currency_exchange_rounded;
-      title = 'El pago fue reembolsado';
-      message = 'Consulta el detalle del reembolso en el historial.';
-    } else if (financialStatus == 'partially_refunded') {
-      iconColor = ClientThemeColors.accent;
-      icon = Icons.currency_exchange_rounded;
-      title = 'Se procesó un reembolso parcial';
-      message = 'Revisa el saldo actualizado y el detalle en el historial.';
-    } else if (financialStatus == 'refund_pending') {
-      iconColor = ClientThemeColors.accent;
-      icon = Icons.hourglass_top_rounded;
-      title = 'Tu reembolso está en proceso';
-      message = 'Puedes consultar sus actualizaciones en el historial.';
-    } else if (bookingStatus == 'confirmed') {
-      iconColor = const Color(0xFF65C98C);
-      icon = Icons.check_circle_rounded;
-      title = 'Reservación confirmada';
-      message = 'Consulta el saldo pendiente para ver el siguiente paso.';
-    } else {
-      iconColor = ClientThemeColors.accent;
-      icon = Icons.lock_clock_rounded;
-      title = 'Apartado temporal';
-      message = 'Realiza tu anticipo para confirmar tu reservación.';
-    }
-    final dueAt = isFullyPaid ? null : balanceDueAt ?? expiresAt;
-    return _PaymentCard(
-      title: 'Estado actual',
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: iconColor, size: 25),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(message),
-                  if (bookingStatus == 'held' &&
-                      expiresAt != null &&
-                      !holdExpired) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      emptyLegTimeRemaining(expiresAt!, DateTime.now()),
-                      style: const TextStyle(color: ClientThemeColors.muted),
-                    ),
-                  ] else if (dueAt != null && !isFullyPaid) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${isDepositReceived ? 'Liquida antes del' : 'Apartado vigente hasta'} ${DateFormat('d MMM y · HH:mm', 'es_MX').format(dueAt.toLocal())}',
-                      style: const TextStyle(color: ClientThemeColors.muted),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
         ),
       ],
     );
@@ -1016,47 +761,184 @@ class _ContractNextStepCardState extends State<_ContractNextStepCard> {
   );
 }
 
-class _PaymentHistoryCard extends StatelessWidget {
-  const _PaymentHistoryCard({
-    required this.history,
-    required this.error,
-    required this.busy,
+Future<void> openEmptyLegPaymentHistory(
+  BuildContext context, {
+  required int bookingId,
+  required String account,
+}) async {
+  final auth = context.read<AuthProvider>();
+  if (!auth.isAuthenticated ||
+      auth.role != AppUserRole.client ||
+      auth.user?.id != account) {
+    return;
+  }
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      settings: const RouteSettings(
+        name: '/cliente/empty-legs/historial-pagos',
+      ),
+      builder:
+          (_) => _EmptyLegPaymentHistoryScreen(
+            bookingId: bookingId,
+            account: account,
+          ),
+    ),
+  );
+}
+
+class _EmptyLegPaymentHistoryScreen extends StatefulWidget {
+  const _EmptyLegPaymentHistoryScreen({
+    required this.bookingId,
+    required this.account,
   });
-  final EmptyLegPaymentHistory? history;
-  final String? error;
-  final bool busy;
+  final int bookingId;
+  final String account;
 
   @override
-  Widget build(BuildContext context) => _PaymentCard(
-    title: 'Movimientos',
-    children: [
-      ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.zero,
-        title: Text(
-          'Historial de pagos y devoluciones${history == null ? '' : ' · ${history!.payments.length}'}',
-          style: const TextStyle(fontWeight: FontWeight.w600),
+  State<_EmptyLegPaymentHistoryScreen> createState() =>
+      _EmptyLegPaymentHistoryScreenState();
+}
+
+class _EmptyLegPaymentHistoryScreenState
+    extends State<_EmptyLegPaymentHistoryScreen> {
+  bool get _valid {
+    final auth = context.read<AuthProvider>();
+    return auth.isAuthenticated &&
+        auth.role == AppUserRole.client &&
+        auth.user?.id == widget.account;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final payments = context.read<EmptyLegPaymentProvider>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_valid) unawaited(payments.refreshHistory(widget.bookingId));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final valid =
+        auth.isAuthenticated &&
+        auth.role == AppUserRole.client &&
+        auth.user?.id == widget.account;
+    final payments = context.watch<EmptyLegPaymentProvider>();
+    final history =
+        payments.bookingId == widget.bookingId ? payments.history : null;
+    return Theme(
+      data: EmptyLegDesignTokens.theme(AppTheme.darkTheme),
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Historial de pagos'),
+          actions: [
+            IconButton(
+              tooltip: 'Actualizar historial',
+              onPressed:
+                  !valid || payments.busy
+                      ? null
+                      : () => payments.refreshHistory(widget.bookingId),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ],
         ),
-        children: [
-          if (error != null)
-            Text(error!)
-          else if (history == null && busy)
-            const LinearProgressIndicator()
-          else if (history?.payments.isEmpty ?? true)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Todavía no hay movimientos.'),
-              ),
-            )
-          else
-            for (final payment in history!.payments)
-              _PaymentHistoryRow(payment: payment),
-        ],
+        body:
+            !valid
+                ? const Center(
+                  child: Text('Inicia sesión para consultar los movimientos.'),
+                )
+                : RefreshIndicator(
+                  onRefresh: () => payments.refreshHistory(widget.bookingId),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                    children: [
+                      if (payments.busy && history == null)
+                        const EmptyLegSkeleton(),
+                      if (payments.errorMessage case final String message)
+                        _PaymentNotice(
+                          text: message,
+                          onRetry:
+                              () => payments.refreshHistory(widget.bookingId),
+                        ),
+                      if (history != null && history.payments.isEmpty)
+                        const _PaymentNotice(
+                          text:
+                              'Aún no tienes movimientos registrados para este viaje.',
+                        ),
+                      for (final payment
+                          in history?.payments ??
+                              const <EmptyLegPaymentAttempt>[])
+                        _PaymentHistoryMovement(payment: payment),
+                    ],
+                  ),
+                ),
       ),
-    ],
-  );
+    );
+  }
+}
+
+class _PaymentHistoryMovement extends StatelessWidget {
+  const _PaymentHistoryMovement({required this.payment});
+  final EmptyLegPaymentAttempt payment;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (payment.purpose) {
+      'deposit' => 'Anticipo',
+      'balance' => 'Pago de saldo',
+      'full' => 'Pago total',
+      _ => 'Movimiento de pago',
+    };
+    final status = switch (payment.status) {
+      'succeeded' => 'Pago recibido',
+      'processing' || 'pending' || 'requires_action' => 'En verificación',
+      'failed' => 'No completado',
+      'cancelled' => 'Cancelado',
+      _ => 'Pendiente',
+    };
+    return _PaymentCard(
+      title: label,
+      children: [
+        Text(
+          emptyLegPaymentAmount(payment.amountRequestedMinor, payment.currency),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        ),
+        Text(
+          '${payment.createdAt == null ? 'Fecha no disponible' : emptyLegDate(payment.createdAt, 'UTC')} · $status',
+          style: const TextStyle(
+            color: EmptyLegDesignTokens.textSecondary,
+            fontSize: 12,
+          ),
+        ),
+        for (final refund in payment.refunds)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    switch (refund.status) {
+                      'succeeded' => 'Devolución completada',
+                      'pending' || 'processing' => 'Devolución en proceso',
+                      _ => 'Devolución',
+                    },
+                    style: const TextStyle(
+                      color: EmptyLegDesignTokens.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                Text(
+                  emptyLegPaymentAmount(refund.amountMinor, refund.currency),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 String emptyLegBookingStatusLabel(String status) => switch (status) {
@@ -1256,32 +1138,6 @@ class _PaymentNotice extends StatelessWidget {
             ),
         ],
       ),
-    ),
-  );
-}
-
-class _PaymentHistoryRow extends StatelessWidget {
-  const _PaymentHistoryRow({required this.payment});
-  final EmptyLegPaymentAttempt payment;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '${_purposeLabel(payment.purpose)} · ${emptyLegPaymentStatusLabel(payment.status)}',
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        Text(
-          '${emptyLegPaymentAmount(payment.amountRequestedMinor, payment.currency)} · ${payment.createdAt == null ? '' : DateFormat('d MMM y · HH:mm', 'es_MX').format(payment.createdAt!.toLocal())}',
-        ),
-        for (final refund in payment.refunds)
-          Text(
-            'Reembolso · ${emptyLegRefundStatusLabel(refund.status)} · ${emptyLegPaymentAmount(refund.amountMinor, refund.currency)}',
-          ),
-      ],
     ),
   );
 }

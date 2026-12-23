@@ -170,7 +170,7 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
       child: Scaffold(
         backgroundColor: ClientThemeColors.bg,
         appBar: AppBar(
-          title: const Text('Documentación de tu viaje'),
+          title: const Text('Documentos del viaje'),
           actions: [
             IconButton(
               tooltip: 'Consultar estado',

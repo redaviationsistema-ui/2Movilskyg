@@ -170,99 +170,85 @@ class ClientMobileBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const gold = Color(0xFFD7B15D);
-    final inactiveColor = Colors.white.withValues(alpha: 0.58);
+    const gold = Color(0xFFE8BE75);
+    const foreground = Color(0xFFF4F6F8);
     const items = [
-      (label: 'Buscar', icon: Icons.search_rounded),
-      (label: 'Reservas', icon: Icons.flight_rounded),
-      (label: 'Perfil', icon: Icons.person_rounded),
+      (label: 'Inicio', icon: Icons.home_outlined),
+      (label: 'Empty Legs', icon: Icons.confirmation_number_outlined),
+      (label: 'Reservas', icon: Icons.calendar_month_outlined),
+      (label: 'Perfil', icon: Icons.person_outline_rounded),
     ];
 
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(30),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-            child: Container(
-              height: 76,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF101C2D).withValues(alpha: .82),
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: Colors.white.withValues(alpha: .08)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: .28),
-                    blurRadius: 30,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Container(
+          height: 72,
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF102330),
+            borderRadius: BorderRadius.circular(40),
+            border: Border.all(color: gold, width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: .25),
+                blurRadius: 18,
+                offset: const Offset(0, 7),
               ),
-              child: Row(
-                children: List.generate(items.length, (index) {
-                  final item = items[index];
-                  final isActive = index == currentIndex;
+            ],
+          ),
+          child: Row(
+            children: List.generate(items.length, (index) {
+              final item = items[index];
+              final isActive = index == currentIndex;
 
-                  return Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(22),
-                      onTap: () => onSelect(index),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        decoration: BoxDecoration(
-                          color:
-                              isActive
-                                  ? gold.withValues(alpha: .10)
-                                  : Colors.transparent,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AnimatedScale(
-                              scale: isActive ? 1.18 : 1,
-                              duration: const Duration(milliseconds: 260),
-                              child: Icon(
-                                item.icon,
-                                size: isActive ? 25 : 22,
-                                color: isActive ? gold : inactiveColor,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              item.label,
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: isActive ? gold : inactiveColor,
-                                fontWeight:
-                                    isActive
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                fontSize: 11,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 260),
-                              width: isActive ? 20 : 0,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                color: gold,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ],
+              return Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(34),
+                  onTap: () => onSelect(index),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeInOut,
+                        width: 24,
+                        height: 24,
+                        child: Icon(
+                          item.icon,
+                          size: 24,
+                          color: isActive ? gold : foreground,
                         ),
                       ),
-                    ),
-                  );
-                }),
-              ),
-            ),
+                      const SizedBox(height: 2),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeInOut,
+                        style: TextStyle(
+                          color: isActive ? gold : foreground,
+                          fontWeight:
+                              isActive ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: 11,
+                        ),
+                        child: Text(item.label, maxLines: 1),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeInOut,
+                        width: isActive ? 17 : 0,
+                        height: 2,
+                        decoration: BoxDecoration(
+                          color: gold,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
           ),
         ),
       ),

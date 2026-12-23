@@ -254,7 +254,7 @@ void main() {
       expect(tester.widget<Text>(find.text('2').last).style?.fontSize, 18);
       expect(bookingCta.hitTestable(), findsOneWidget);
       await tap(bookingCta);
-      await wait(find.text('Pasajeros del apartado'));
+      await wait(find.text('Pasajeros de mi viaje'));
 
       final page = await EmptyLegBookingService(
         api: ApiClient.instance,
@@ -297,11 +297,11 @@ void main() {
       await tap(find.text('Guardar y ver resumen'));
       for (var i = 0; i < 180; i++) {
         await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Pasajeros del apartado').evaluate().isEmpty) break;
+        if (find.text('Pasajeros de mi viaje').evaluate().isEmpty) break;
       }
-      expect(find.text('Pasajeros del apartado'), findsNothing);
+      expect(find.text('Pasajeros de mi viaje'), findsNothing);
       await wait(find.text('APARTADO TEMPORAL'));
-      await wait(find.text('Detalle del apartado'));
+      await wait(find.text('Mi viaje'));
       expect(find.text('Resumen del apartado'), findsOneWidget);
       expect(find.textContaining('Anticipo requerido'), findsOneWidget);
       if (_captureScreenshots) {
@@ -374,7 +374,7 @@ void main() {
       );
       tester.widget<ListTile>(item.first).onTap!.call();
       await tester.pumpAndSettle();
-      expect(find.text('Detalle del apartado'), findsOneWidget);
+      expect(find.text('Mi viaje'), findsOneWidget);
       expect(find.text('Confirmado'), findsWidgets);
       expect(
         notificationProvider.items
@@ -493,7 +493,7 @@ void main() {
       await bookingRequest;
       await tester.pump(const Duration(milliseconds: 100));
       expect(auth.user?.id, _sessionUserB);
-      expect(find.text('Pasajeros del apartado'), findsNothing);
+      expect(find.text('Pasajeros de mi viaje'), findsNothing);
       await bookings.loadHistory();
       expect(
         bookings.history.map((item) => item.id),
@@ -605,7 +605,7 @@ void main() {
         if (two) await tap(add);
         await wait(find.text('Información comercial'));
         await tap(find.text('Apartar lugares').last);
-        await wait(find.text('Pasajeros del apartado'));
+        await wait(find.text('Pasajeros de mi viaje'));
       }
 
       await app.main();
@@ -639,7 +639,7 @@ void main() {
       await tap(find.text('Confirmar cancelación'));
       await wait(find.text('Cancelado'));
       await stage('liberacion');
-      await back(find.text('Detalle del apartado'));
+      await back(find.text('Mi viaje'));
       await back(find.text('Detalle del vuelo'));
       await tap(find.byTooltip('Actualizar catálogo'));
       await stage('vencimiento');
@@ -651,7 +651,7 @@ void main() {
         await stage('perdida');
       }
       await create(two: false);
-      await back(find.text('Pasajeros del apartado'));
+      await back(find.text('Pasajeros de mi viaje'));
       await wait(find.text('Tiempo restante'));
       await stage('pause');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -664,7 +664,7 @@ void main() {
       expect(cancel, findsNothing);
       expect(find.text('Editar pasajeros'), findsNothing);
       await stage('cancelado');
-      await back(find.text('Detalle del apartado'));
+      await back(find.text('Mi viaje'));
       await back(find.text('Detalle del vuelo'));
       await back(find.text('Empty Legs'));
       await tap(find.text('Reservas'));
@@ -778,7 +778,7 @@ void main() {
       await wait(find.text('2 lugares'));
       await wait(find.text('Información comercial'));
       await tap(find.text('Apartar lugares').last);
-      await wait(find.text('Pasajeros del apartado'));
+      await wait(find.text('Pasajeros de mi viaje'));
       await stage('ttl-held');
       final fields = find.byType(TextFormField);
       expect(fields.evaluate().length, 2);

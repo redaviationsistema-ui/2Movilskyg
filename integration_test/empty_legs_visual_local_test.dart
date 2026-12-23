@@ -80,7 +80,7 @@ void main() {
       await waitFor(find.text('Mis reservaciones'));
       if (find.text('Apartado temporal').evaluate().isNotEmpty) {
         await tapVisible(find.text('Ver reservación').first);
-        await waitFor(find.text('Detalle del apartado'));
+        await waitFor(find.text('Mi viaje'));
         await tester.scrollUntilVisible(
           find.text('Cancelar apartado'),
           300,
@@ -91,7 +91,7 @@ void main() {
         await waitFor(find.text('Confirmar cancelación'));
         await tapVisible(find.text('Confirmar cancelación'));
         await waitFor(find.text('Cancelado'));
-        Navigator.of(tester.element(find.text('Detalle del apartado'))).pop();
+        Navigator.of(tester.element(find.text('Mi viaje'))).pop();
         await tester.pumpAndSettle();
       }
       Navigator.of(homeContext).pop();

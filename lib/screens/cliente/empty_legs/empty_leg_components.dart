@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'empty_leg_format.dart';
 
 /// Visual tokens scoped to the Empty Legs feature. These deliberately do not
 /// change the client-wide theme or any other area of the application.
@@ -161,35 +162,57 @@ abstract final class EmptyLegDesignTokens {
 }
 
 class EmptyLegPanel extends StatelessWidget {
-  const EmptyLegPanel({super.key, required this.child, this.padding});
+  const EmptyLegPanel({
+    super.key,
+    required this.child,
+    this.padding,
+    this.borderColor,
+  });
 
   final Widget child;
   final EdgeInsetsGeometry? padding;
+  final Color? borderColor;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: padding ?? const EdgeInsets.all(EmptyLegDesignTokens.spaceLarge),
-    decoration: BoxDecoration(
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          EmptyLegDesignTokens.raisedSurface,
-          EmptyLegDesignTokens.surface,
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(begin: .97, end: 1),
+    duration:
+        MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
+    curve: Curves.easeOutCubic,
+    child: Container(
+      width: double.infinity,
+      padding: padding ?? const EdgeInsets.all(EmptyLegDesignTokens.spaceLarge),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            EmptyLegDesignTokens.raisedSurface,
+            EmptyLegDesignTokens.surface,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
+        border: Border.all(
+          color: borderColor ?? Colors.white.withValues(alpha: .38),
+          width: borderColor == null ? 1.2 : 1.1,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x26000000),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
         ],
       ),
-      borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
-      border: Border.all(color: Colors.white.withValues(alpha: .045)),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x26000000),
-          blurRadius: 24,
-          offset: Offset(0, 10),
-        ),
-      ],
+      child: child,
     ),
-    child: child,
+    builder:
+        (context, scale, child) => Opacity(
+          opacity: scale.clamp(0, 1),
+          child: Transform.scale(scale: scale, child: child),
+        ),
   );
 }
 
@@ -311,7 +334,7 @@ class EmptyLegRouteBanner extends StatelessWidget {
         colors: [Color(0xFF1B3A50), EmptyLegDesignTokens.raisedSurface],
       ),
       borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
-      border: Border.all(color: Colors.white.withValues(alpha: .055)),
+      border: Border.all(color: Colors.white.withValues(alpha: .24)),
     ),
     child: Column(
       children: [
@@ -393,6 +416,256 @@ class EmptyLegRouteBanner extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class EmptyLegFlightSchedule extends StatelessWidget {
+  const EmptyLegFlightSchedule({
+    super.key,
+    required this.departure,
+    required this.arrival,
+    required this.originTimezone,
+    required this.destinationTimezone,
+    required this.duration,
+  });
+
+  final DateTime? departure, arrival;
+  final String? originTimezone, destinationTimezone;
+  final Duration? duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = emptyLegLocalDateTime(departure, originTimezone);
+    final end = emptyLegLocalDateTime(arrival, destinationTimezone);
+    final sameDay = start != null && end != null && start.isSameLocalDay(end);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (sameDay)
+          Text(
+            start.dateLabel,
+            style: const TextStyle(
+              color: EmptyLegDesignTokens.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          )
+        else if (start != null || end != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (start != null)
+                Expanded(
+                  child: _ScheduleDate(label: 'SALIDA', date: start.dateLabel),
+                ),
+              if (end != null)
+                Expanded(
+                  child: _ScheduleDate(
+                    label: start != null ? 'LLEGADA · OTRO DÍA' : 'LLEGADA',
+                    date: end.dateLabel,
+                    alignEnd: true,
+                  ),
+                ),
+            ],
+          ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: _ScheduleTime(label: 'Salida', value: start)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Icon(
+                Icons.flight_rounded,
+                color: EmptyLegDesignTokens.accent,
+                size: 18,
+                semanticLabel: 'Vuelo',
+              ),
+            ),
+            Expanded(
+              child: _ScheduleTime(
+                label: 'Llegada',
+                value: end,
+                alignEnd: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 9),
+        Center(
+          child: Text(
+            emptyLegDuration(duration),
+            style: const TextStyle(
+              color: EmptyLegDesignTokens.textSecondary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class EmptyLegDeadlineSummary extends StatelessWidget {
+  const EmptyLegDeadlineSummary({
+    super.key,
+    required this.label,
+    required this.instant,
+    required this.timezone,
+  });
+
+  final String label;
+  final DateTime? instant;
+  final String? timezone;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = emptyLegLocalDateTime(instant, timezone);
+    if (value == null) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: EmptyLegDesignTokens.warning.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusMedium),
+        border: Border.all(
+          color: EmptyLegDesignTokens.warning.withValues(alpha: .18),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.event_available_rounded,
+            color: EmptyLegDesignTokens.warning,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: EmptyLegDesignTokens.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  value.dateLabel,
+                  style: const TextStyle(
+                    color: EmptyLegDesignTokens.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '${value.timeLabel} h · ${value.zoneLabel}',
+                  style: const TextStyle(
+                    color: EmptyLegDesignTokens.warning,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleDate extends StatelessWidget {
+  const _ScheduleDate({
+    required this.label,
+    required this.date,
+    this.alignEnd = false,
+  });
+  final String label, date;
+  final bool alignEnd;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment:
+        alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textQuiet,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          letterSpacing: .75,
+        ),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        date,
+        textAlign: alignEnd ? TextAlign.end : TextAlign.start,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textSecondary,
+          fontSize: 11,
+          height: 1.3,
+        ),
+      ),
+    ],
+  );
+}
+
+class _ScheduleTime extends StatelessWidget {
+  const _ScheduleTime({
+    required this.label,
+    required this.value,
+    this.alignEnd = false,
+  });
+  final String label;
+  final EmptyLegLocalDateTime? value;
+  final bool alignEnd;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment:
+        alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textQuiet,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        value?.timeLabel ?? '—',
+        maxLines: 1,
+        softWrap: false,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.textPrimary,
+          fontSize: 24,
+          height: 1.1,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.3,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        value?.zoneLabel ?? 'Zona local no disponible',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: EmptyLegDesignTokens.accentHighlight,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ],
   );
 }
 

@@ -144,6 +144,7 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
   String? statusMessage;
 
   bool get busy => _busy;
+  int? get bookingId => _bookingId;
   String? get account => _account;
   bool get paymentsEnabled => availability?.paymentsEnabled == true;
   bool get paymentSheetConfigured =>
@@ -637,6 +638,8 @@ class EmptyLegPaymentProvider extends ChangeNotifier {
     final account = _account;
     if (account == null || _busy) return;
     final epoch = _epoch;
+    _bookingId = bookingId;
+    history = null;
     _busy = true;
     errorMessage = null;
     notifyListeners();
