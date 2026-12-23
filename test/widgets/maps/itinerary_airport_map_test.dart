@@ -533,6 +533,58 @@ void main() {
     );
     expect(data.invalidLegCount, 0);
   });
+
+  testWidgets('animates the illustrative aircraft and exposes route controls', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ItineraryAirportMap(
+            routes: [_route(_tlc(), _pvr())],
+            enableVectorProvider: false,
+            showRouteAnimation: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      find.byKey(const ValueKey('illustrative-aircraft-marker')),
+      findsOneWidget,
+    );
+    expect(find.text('ANIMACIÓN ILUSTRATIVA'), findsOneWidget);
+    expect(find.byTooltip('Pausar recorrido ilustrativo'), findsOneWidget);
+    expect(find.text('1×'), findsOneWidget);
+  });
+
+  testWidgets('does not animate when reduced motion is enabled', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: ItineraryAirportMap(
+              routes: [_route(_tlc(), _pvr())],
+              enableVectorProvider: false,
+              showRouteAnimation: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      find.byKey(const ValueKey('illustrative-aircraft-marker')),
+      findsNothing,
+    );
+    expect(find.text('ANIMACIÓN ILUSTRATIVA'), findsOneWidget);
+    expect(find.byTooltip('Pausar recorrido ilustrativo'), findsNothing);
+  });
 }
 
 RouteModel _route(Airport from, Airport to) => RouteModel(

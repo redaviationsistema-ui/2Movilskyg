@@ -34,7 +34,7 @@ class EmptyLegHomeCard extends StatelessWidget {
     final account = context.select<AuthProvider, String?>(_clientId);
     if (account == null) return const SizedBox.shrink();
     return Theme(
-      data: AppTheme.darkTheme,
+      data: EmptyLegDesignTokens.theme(AppTheme.darkTheme),
       child: _Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -871,19 +871,19 @@ class _Shell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final parentTheme = AppTheme.darkTheme;
+    final parentTheme = EmptyLegDesignTokens.theme(AppTheme.darkTheme);
     return Theme(
       data: parentTheme.copyWith(
-        scaffoldBackgroundColor: ClientThemeColors.bg,
+        scaffoldBackgroundColor: EmptyLegDesignTokens.background,
         appBarTheme: parentTheme.appBarTheme.copyWith(
-          backgroundColor: ClientThemeColors.bg,
-          foregroundColor: ClientThemeColors.text,
+          backgroundColor: EmptyLegDesignTokens.background,
+          foregroundColor: EmptyLegDesignTokens.textPrimary,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
       ),
       child: Scaffold(
-        backgroundColor: ClientThemeColors.bg,
+        backgroundColor: EmptyLegDesignTokens.background,
         appBar: AppBar(
           title: Text(title),
           actions: [if (action != null) action!],
@@ -894,7 +894,10 @@ class _Shell extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: ClientThemeColors.appGradient,
+                colors: const [
+                  EmptyLegDesignTokens.backgroundRaised,
+                  EmptyLegDesignTokens.background,
+                ],
               ),
             ),
             child: child,

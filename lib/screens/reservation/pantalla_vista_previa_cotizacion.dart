@@ -1143,6 +1143,7 @@ class _ItineraryMapPreviewCard extends StatelessWidget {
             height: mapHeight,
             enableVectorProvider: enableVectorProvider,
             showControls: true,
+            showRouteAnimation: true,
           ),
         ),
         const SizedBox(height: 8),

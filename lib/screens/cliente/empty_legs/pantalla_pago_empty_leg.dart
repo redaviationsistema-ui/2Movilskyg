@@ -230,20 +230,20 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
         state.history?.payments.isNotEmpty == true
             ? state.history!.payments.first
             : null;
-    final theme = AppTheme.darkTheme;
+    final theme = EmptyLegDesignTokens.theme(AppTheme.darkTheme);
 
     return Theme(
       data: theme.copyWith(
         appBarTheme: theme.appBarTheme.copyWith(
-          backgroundColor: ClientThemeColors.bg,
-          foregroundColor: ClientThemeColors.text,
+          backgroundColor: EmptyLegDesignTokens.background,
+          foregroundColor: EmptyLegDesignTokens.textPrimary,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
-        scaffoldBackgroundColor: ClientThemeColors.bg,
+        scaffoldBackgroundColor: EmptyLegDesignTokens.background,
       ),
       child: Scaffold(
-        backgroundColor: ClientThemeColors.bg,
+        backgroundColor: EmptyLegDesignTokens.background,
         appBar: AppBar(
           title: const Text('Pago de tu viaje'),
           actions: [

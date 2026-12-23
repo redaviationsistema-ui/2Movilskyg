@@ -19,6 +19,7 @@ class ItineraryAirportMap extends StatefulWidget {
     this.enableVectorProvider = true,
     this.styleLoader,
     this.showControls = false,
+    this.showRouteAnimation = false,
   });
 
   final List<RouteModel> routes;
@@ -27,13 +28,18 @@ class ItineraryAirportMap extends StatefulWidget {
   final bool enableVectorProvider;
   final VectorStyleLoader? styleLoader;
   final bool showControls;
+  final bool showRouteAnimation;
 
   @override
   State<ItineraryAirportMap> createState() => _ItineraryAirportMapState();
 }
 
-class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
+class _ItineraryAirportMapState extends State<ItineraryAirportMap>
+    with SingleTickerProviderStateMixin {
   final MapController _controller = MapController();
+  late final AnimationController _routeAnimationController;
+  double _animationSpeed = 1;
+  bool _motionReduced = false;
   late final _mapEventSubscription = _controller.mapEventStream.listen((_) {
     _syncZoomFromCamera();
   });
@@ -42,6 +48,30 @@ class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
   ItineraryMapData? _cachedData;
   bool _mapReady = false;
   double _currentZoom = MapConfig.initialZoom;
+
+  @override
+  void initState() {
+    super.initState();
+    _routeAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 18),
+    );
+    if (widget.showRouteAnimation) _routeAnimationController.forward();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion == _motionReduced) return;
+    _motionReduced = reduceMotion;
+    if (reduceMotion) {
+      _routeAnimationController.stop();
+    } else if (widget.showRouteAnimation &&
+        _routeAnimationController.value < 1) {
+      _routeAnimationController.forward();
+    }
+  }
 
   ItineraryMapData get _data {
     _refreshCachedData();
@@ -62,6 +92,13 @@ class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
   @override
   void didUpdateWidget(covariant ItineraryAirportMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.showRouteAnimation != widget.showRouteAnimation) {
+      if (widget.showRouteAnimation && !_motionReduced) {
+        _routeAnimationController.forward();
+      } else {
+        _routeAnimationController.stop();
+      }
+    }
     _refreshCachedData();
     WidgetsBinding.instance.addPostFrameCallback((_) => _fitIfNeeded());
   }
@@ -69,6 +106,7 @@ class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
   @override
   void dispose() {
     _mapReady = false;
+    _routeAnimationController.dispose();
     _mapEventSubscription.cancel();
     super.dispose();
   }
@@ -159,8 +197,16 @@ class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final overlays = <Widget>[
-      if (data.legs.isNotEmpty) _ItineraryPolylineLayer(legs: data.legs),
+      if (data.legs.isNotEmpty && widget.showRouteAnimation)
+        _AnimatedRouteLayer(
+          legs: data.legs,
+          animation: _routeAnimationController,
+          reduceMotion: reduceMotion,
+        )
+      else if (data.legs.isNotEmpty)
+        _ItineraryPolylineLayer(legs: data.legs),
       if (data.legs.isNotEmpty) _DirectionMarkerLayer(legs: data.legs),
       if (data.airports.isNotEmpty)
         _AirportMarkerLayer(airports: data.airports),
@@ -198,10 +244,63 @@ class _ItineraryAirportMapState extends State<ItineraryAirportMap> {
               onCenter: () => _fitIfNeeded(force: true),
             ),
           ),
+        if (widget.showRouteAnimation && data.legs.isNotEmpty && !reduceMotion)
+          Positioned(
+            left: 10,
+            bottom: 10,
+            child: _RouteAnimationControls(
+              playing: _routeAnimationController.isAnimating,
+              speed: _animationSpeed,
+              onPlayPause: _toggleAnimation,
+              onRestart: _restartAnimation,
+              onSpeedChanged: _changeAnimationSpeed,
+            ),
+          ),
+        if (widget.showRouteAnimation && data.legs.isNotEmpty)
+          const Positioned(
+            right: 10,
+            bottom: 10,
+            child: _IllustrativeAnimationBadge(),
+          ),
         if (!data.hasGeometry)
           const Positioned.fill(child: _IncompleteItineraryOverlay()),
       ],
     );
+  }
+
+  void _toggleAnimation() {
+    if (_routeAnimationController.isAnimating) {
+      _routeAnimationController.stop();
+    } else if (_routeAnimationController.value >= 1) {
+      _routeAnimationController
+        ..value = 0
+        ..forward();
+    } else {
+      _routeAnimationController.forward();
+    }
+    setState(() {});
+  }
+
+  void _restartAnimation() {
+    _routeAnimationController
+      ..stop()
+      ..value = 0
+      ..forward();
+    setState(() {});
+  }
+
+  void _changeAnimationSpeed(double speed) {
+    final wasAnimating = _routeAnimationController.isAnimating;
+    final progress = _routeAnimationController.value;
+    setState(() => _animationSpeed = speed);
+    _routeAnimationController.duration = Duration(
+      milliseconds: (18000 / speed).round(),
+    );
+    if (wasAnimating) {
+      _routeAnimationController
+        ..value = progress
+        ..forward();
+    }
   }
 }
 
@@ -368,6 +467,227 @@ class _IncompleteItineraryOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AnimatedRouteLayer extends StatelessWidget {
+  const _AnimatedRouteLayer({
+    required this.legs,
+    required this.animation,
+    required this.reduceMotion,
+  });
+
+  final List<ItineraryMapLeg> legs;
+  final Animation<double> animation;
+  final bool reduceMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final progress = reduceMotion ? 1.0 : animation.value;
+        final activeLegPosition = progress * legs.length;
+        final activeLegIndex =
+            activeLegPosition.floor().clamp(0, legs.length - 1).toInt();
+        final activeLegProgress =
+            progress >= 1 ? 1.0 : activeLegPosition - activeLegIndex;
+        return Stack(
+          children: [
+            PolylineLayer(
+              polylines: legs
+                  .asMap()
+                  .entries
+                  .map(
+                    (entry) => Polyline(
+                      points: _pointsThrough(
+                        entry.value.points,
+                        (progress * legs.length - entry.key)
+                            .clamp(0.0, 1.0)
+                            .toDouble(),
+                      ),
+                      strokeWidth:
+                          entry.value.isReverseDuplicate
+                              ? 4.8
+                              : MapConfig.routeStrokeWidth,
+                      color: MapConfig.routeColor.withValues(alpha: .9),
+                      borderStrokeWidth: 1.2,
+                      borderColor: Colors.white.withValues(alpha: .68),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+            if (!reduceMotion && progress > 0 && legs.isNotEmpty)
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: _pointAlong(
+                      legs[activeLegIndex].points,
+                      activeLegProgress,
+                    ),
+                    width: 38,
+                    height: 38,
+                    child: Transform.rotate(
+                      angle: _routeBearingRadians(
+                        legs[activeLegIndex].origin.position,
+                        legs[activeLegIndex].destination.position,
+                      ),
+                      child: Container(
+                        key: const ValueKey('illustrative-aircraft-marker'),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF101C2D),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: MapConfig.markerColor,
+                            width: 1.5,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black45, blurRadius: 8),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.flight_rounded,
+                          color: Color(0xFFFFF8E7),
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  List<LatLng> _pointsThrough(List<LatLng> points, double progress) {
+    if (points.length < 2 || progress >= 1) return points;
+    if (progress <= 0) return [points.first];
+    final segmentCount = points.length - 1;
+    final scaled = progress * segmentCount;
+    final fullSegments = scaled.floor().clamp(0, segmentCount).toInt();
+    final result = points.take(fullSegments + 1).toList();
+    if (fullSegments < segmentCount) {
+      result.add(
+        _lerp(
+          points[fullSegments],
+          points[fullSegments + 1],
+          scaled - fullSegments,
+        ),
+      );
+    }
+    return result;
+  }
+
+  LatLng _pointAlong(List<LatLng> points, double progress) {
+    if (points.length < 2) return points.first;
+    final scaled = progress * (points.length - 1);
+    final index = scaled.floor().clamp(0, points.length - 2).toInt();
+    return _lerp(points[index], points[index + 1], scaled - index);
+  }
+
+  LatLng _lerp(LatLng from, LatLng to, double amount) => LatLng(
+    from.latitude + (to.latitude - from.latitude) * amount,
+    from.longitude + (to.longitude - from.longitude) * amount,
+  );
+
+  double _routeBearingRadians(LatLng from, LatLng to) {
+    final lat1 = from.latitude * math.pi / 180;
+    final lat2 = to.latitude * math.pi / 180;
+    final dLon = (to.longitude - from.longitude) * math.pi / 180;
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x =
+        math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    return math.atan2(y, x);
+  }
+}
+
+class _RouteAnimationControls extends StatelessWidget {
+  const _RouteAnimationControls({
+    required this.playing,
+    required this.speed,
+    required this.onPlayPause,
+    required this.onRestart,
+    required this.onSpeedChanged,
+  });
+
+  final bool playing;
+  final double speed;
+  final VoidCallback onPlayPause;
+  final VoidCallback onRestart;
+  final ValueChanged<double> onSpeedChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final nextSpeed = speed >= 2 ? 0.5 : speed + 0.5;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xF20B1726),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: .16)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip:
+                playing
+                    ? 'Pausar recorrido ilustrativo'
+                    : 'Reproducir recorrido ilustrativo',
+            onPressed: onPlayPause,
+            color: Colors.white,
+            icon: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Reiniciar recorrido ilustrativo',
+            onPressed: onRestart,
+            color: Colors.white,
+            icon: const Icon(Icons.replay_rounded),
+          ),
+          TextButton(
+            onPressed: () => onSpeedChanged(nextSpeed),
+            child: Text(
+              '${speed.toStringAsFixed(speed == speed.roundToDouble() ? 0 : 1)}×',
+              style: const TextStyle(
+                color: MapConfig.markerColor,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IllustrativeAnimationBadge extends StatelessWidget {
+  const _IllustrativeAnimationBadge();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xF20B1726),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: MapConfig.markerColor.withValues(alpha: .65)),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Text(
+          'ANIMACIÓN ILUSTRATIVA',
+          style: TextStyle(
+            color: Color(0xFFFFF8E7),
+            fontSize: 9,
+            fontWeight: FontWeight.w900,
+            letterSpacing: .5,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _ItineraryPolylineLayer extends StatelessWidget {

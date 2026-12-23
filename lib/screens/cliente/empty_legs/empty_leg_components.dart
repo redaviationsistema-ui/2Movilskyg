@@ -3,24 +3,161 @@ import 'package:flutter/material.dart';
 /// Visual tokens scoped to the Empty Legs feature. These deliberately do not
 /// change the client-wide theme or any other area of the application.
 abstract final class EmptyLegDesignTokens {
-  static const background = Color(0xFF0B141C);
-  static const surface = Color(0xFF14222E);
-  static const raisedSurface = Color(0xFF1B2D3B);
-  static const accent = Color(0xFFC4AC7D);
-  static const textPrimary = Color(0xFFD5DDE3);
-  static const textSecondary = Color(0xFF8A9AA8);
-  static const separator = Color(0xFF253641);
-  static const confirmation = Color(0xFF519B82);
-  static const warning = Color(0xFFC9A76B);
-  static const error = Color(0xFFC77B78);
-  static const disabled = Color(0xFF495864);
+  static const background = Color(0xFF07121D);
+  static const backgroundRaised = Color(0xFF0B1A28);
+  static const surface = Color(0xFF102438);
+  static const raisedSurface = Color(0xFF17334A);
+  static const accent = Color(0xFFE0B86E);
+  static const accentHighlight = Color(0xFFFFE6A8);
+  static const textPrimary = Color(0xFFF5F6F4);
+  static const textSecondary = Color(0xFFB8C5D0);
+  static const textQuiet = Color(0xFF8EA0AF);
+  static const separator = Color(0x335C7690);
+  static const confirmation = Color(0xFF5AB996);
+  static const warning = Color(0xFFE8BD72);
+  static const error = Color(0xFFE18D88);
+  static const disabled = Color(0xFF617181);
+  static const scrim = Color(0xCC030A11);
 
-  static const radiusSmall = 12.0;
-  static const radiusCard = 16.0;
+  static const radiusSmall = 10.0;
+  static const radiusMedium = 16.0;
+  static const radiusCard = 22.0;
+  static const radiusHero = 28.0;
   static const radiusPill = 999.0;
+  static const space2 = 4.0;
   static const spaceSmall = 8.0;
   static const space = 12.0;
-  static const spaceLarge = 16.0;
+  static const spaceMedium = 20.0;
+  static const spaceLarge = 24.0;
+  static const contentMaxWidth = 640.0;
+
+  static const display = TextStyle(
+    fontSize: 32,
+    height: 1.08,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -.8,
+  );
+  static const headline = TextStyle(
+    fontSize: 24,
+    height: 1.15,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -.35,
+  );
+  static const title = TextStyle(
+    fontSize: 18,
+    height: 1.25,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -.15,
+  );
+  static const body = TextStyle(fontSize: 14, height: 1.45);
+  static const caption = TextStyle(fontSize: 12, height: 1.35);
+
+  static ThemeData theme(ThemeData base) {
+    final colorScheme = base.colorScheme.copyWith(
+      primary: accent,
+      secondary: accent,
+      surface: surface,
+      onPrimary: background,
+      onSecondary: background,
+      onSurface: textPrimary,
+      error: error,
+    );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(radiusMedium),
+    );
+    return base.copyWith(
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: background,
+      dividerColor: separator,
+      textTheme: base.textTheme.apply(
+        bodyColor: textPrimary,
+        displayColor: textPrimary,
+      ),
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: background,
+        foregroundColor: textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+        titleTextStyle: const TextStyle(
+          color: textPrimary,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.25,
+        ),
+      ),
+      inputDecorationTheme: base.inputDecorationTheme.copyWith(
+        filled: true,
+        fillColor: backgroundRaised,
+        labelStyle: const TextStyle(color: textSecondary),
+        hintStyle: const TextStyle(color: textQuiet),
+        helperStyle: const TextStyle(color: textSecondary),
+        errorStyle: const TextStyle(color: error, height: 1.25),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          borderSide: const BorderSide(color: separator),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          borderSide: const BorderSide(color: separator),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          borderSide: const BorderSide(color: accent, width: 1.4),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          borderSide: const BorderSide(color: error),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+          borderSide: const BorderSide(color: error, width: 1.4),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: background,
+          disabledBackgroundColor: disabled.withValues(alpha: .35),
+          disabledForegroundColor: textSecondary,
+          minimumSize: const Size(48, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          shape: shape,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: textPrimary,
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          side: const BorderSide(color: separator),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          shape: shape,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: accentHighlight,
+          minimumSize: const Size(48, 44),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          shape: shape,
+        ),
+      ),
+      snackBarTheme: base.snackBarTheme.copyWith(
+        backgroundColor: raisedSurface,
+        contentTextStyle: const TextStyle(color: textPrimary, fontSize: 14),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMedium),
+        ),
+      ),
+    );
+  }
 }
 
 class EmptyLegPanel extends StatelessWidget {
@@ -34,9 +171,23 @@ class EmptyLegPanel extends StatelessWidget {
     width: double.infinity,
     padding: padding ?? const EdgeInsets.all(EmptyLegDesignTokens.spaceLarge),
     decoration: BoxDecoration(
-      color: EmptyLegDesignTokens.surface,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          EmptyLegDesignTokens.raisedSurface,
+          EmptyLegDesignTokens.surface,
+        ],
+      ),
       borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
-      border: Border.all(color: EmptyLegDesignTokens.separator),
+      border: Border.all(color: Colors.white.withValues(alpha: .045)),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x26000000),
+          blurRadius: 24,
+          offset: Offset(0, 10),
+        ),
+      ],
     ),
     child: child,
   );
@@ -47,9 +198,23 @@ class EmptyLegGradientBody extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: EmptyLegDesignTokens.background,
-    child: SafeArea(child: child),
+  Widget build(BuildContext context) => Theme(
+    data: EmptyLegDesignTokens.theme(Theme.of(context)),
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0, .58, 1],
+          colors: [
+            EmptyLegDesignTokens.backgroundRaised,
+            EmptyLegDesignTokens.background,
+            EmptyLegDesignTokens.background,
+          ],
+        ),
+      ),
+      child: SafeArea(child: child),
+    ),
   );
 }
 
@@ -62,9 +227,9 @@ class EmptyLegEyebrow extends StatelessWidget {
     label,
     style: const TextStyle(
       color: EmptyLegDesignTokens.accent,
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-      letterSpacing: .2,
+      fontSize: 10,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 1.15,
     ),
   );
 }
@@ -81,19 +246,39 @@ class EmptyLegStatusBadge extends StatelessWidget {
       false => EmptyLegDesignTokens.error,
       null => EmptyLegDesignTokens.warning,
     };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .12),
-        borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusPill),
-        border: Border.all(color: color.withValues(alpha: .42)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
+    final icon = switch (positive) {
+      true => Icons.check_circle_rounded,
+      false => Icons.info_rounded,
+      null => Icons.schedule_rounded,
+    };
+    return Semantics(
+      label: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusPill),
+          border: Border.all(color: color.withValues(alpha: .28)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -118,40 +303,111 @@ class EmptyLegRouteBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: EdgeInsets.all(compact ? 12 : 16),
+    padding: EdgeInsets.all(compact ? 14 : 19),
     decoration: BoxDecoration(
-      color: EmptyLegDesignTokens.raisedSurface,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF1B3A50), EmptyLegDesignTokens.raisedSurface],
+      ),
       borderRadius: BorderRadius.circular(EmptyLegDesignTokens.radiusCard),
-      border: Border.all(color: EmptyLegDesignTokens.separator),
+      border: Border.all(color: Colors.white.withValues(alpha: .055)),
     ),
-    child: Row(
+    child: Column(
       children: [
-        Expanded(
-          child: _RouteEndpoint(
-            label: 'Origen',
-            city: originCity,
-            code: originCode,
-            align: CrossAxisAlignment.start,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _RouteEndpoint(
+                label: 'ORIGEN',
+                city: originCity,
+                code: originCode,
+                align: CrossAxisAlignment.start,
+              ),
+            ),
+            Expanded(
+              child: _RouteEndpoint(
+                label: 'DESTINO',
+                city: destinationCity,
+                code: destinationCode,
+                align: CrossAxisAlignment.end,
+              ),
+            ),
+          ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Icon(
-            Icons.arrow_forward_rounded,
-            color: EmptyLegDesignTokens.accent,
-            size: compact ? 18 : 20,
-            semanticLabel: 'Trayecto hacia el destino',
-          ),
-        ),
-        Expanded(
-          child: _RouteEndpoint(
-            label: 'Destino',
-            city: destinationCity,
-            code: destinationCode,
-            align: CrossAxisAlignment.end,
-          ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            _RouteDot(color: EmptyLegDesignTokens.accent),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Row(
+                children: [
+                  for (var index = 0; index < 13; index++) ...[
+                    Expanded(
+                      child: Container(
+                        height: 1,
+                        color: Colors.white.withValues(alpha: .12),
+                      ),
+                    ),
+                    if (index < 12) const SizedBox(width: 4),
+                  ],
+                ],
+              ),
+            ),
+            Container(
+              width: compact ? 30 : 34,
+              height: compact ? 30 : 34,
+              decoration: BoxDecoration(
+                color: EmptyLegDesignTokens.accent.withValues(alpha: .13),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: EmptyLegDesignTokens.accent.withValues(alpha: .35),
+                ),
+              ),
+              child: Icon(
+                Icons.flight_rounded,
+                size: compact ? 16 : 18,
+                color: EmptyLegDesignTokens.accentHighlight,
+                semanticLabel: 'Trayecto aéreo',
+              ),
+            ),
+            Expanded(
+              child: Row(
+                children: [
+                  for (var index = 0; index < 13; index++) ...[
+                    Expanded(
+                      child: Container(
+                        height: 1,
+                        color: Colors.white.withValues(alpha: .12),
+                      ),
+                    ),
+                    if (index < 12) const SizedBox(width: 4),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 7),
+            _RouteDot(color: EmptyLegDesignTokens.textQuiet),
+          ],
         ),
       ],
+    ),
+  );
+}
+
+class _RouteDot extends StatelessWidget {
+  const _RouteDot({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(
+      color: color,
+      shape: BoxShape.circle,
+      boxShadow: [BoxShadow(color: color.withValues(alpha: .4), blurRadius: 8)],
     ),
   );
 }
@@ -176,12 +432,13 @@ class _RouteEndpoint extends StatelessWidget {
       Text(
         label,
         style: const TextStyle(
-          color: EmptyLegDesignTokens.textSecondary,
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
+          color: EmptyLegDesignTokens.textQuiet,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          letterSpacing: .85,
         ),
       ),
-      const SizedBox(height: 3),
+      const SizedBox(height: 5),
       Text(
         city,
         textAlign:
@@ -192,19 +449,19 @@ class _RouteEndpoint extends StatelessWidget {
           color: EmptyLegDesignTokens.textPrimary,
           fontSize: 15,
           height: 1.15,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
         ),
       ),
-      const SizedBox(height: 3),
+      const SizedBox(height: 6),
       Text(
         code,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
-          color: EmptyLegDesignTokens.textSecondary,
+          color: EmptyLegDesignTokens.accentHighlight,
           fontSize: 11,
-          letterSpacing: .4,
-          fontWeight: FontWeight.w500,
+          letterSpacing: .8,
+          fontWeight: FontWeight.w800,
         ),
       ),
     ],
@@ -220,10 +477,24 @@ class EmptyLegSkeleton extends StatefulWidget {
 
 class _EmptyLegSkeletonState extends State<EmptyLegSkeleton>
     with SingleTickerProviderStateMixin {
+  bool _reduceMotion = false;
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1250),
   )..repeat(reverse: true);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion == _reduceMotion) return;
+    _reduceMotion = reduceMotion;
+    if (reduceMotion) {
+      _controller.stop();
+    } else {
+      _controller.repeat(reverse: true);
+    }
+  }
 
   @override
   void dispose() {
