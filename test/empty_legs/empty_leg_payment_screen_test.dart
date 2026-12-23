@@ -80,6 +80,38 @@ void main() {
     expect(emptyLegPaymentActionLabel('full'), 'Pagar total');
   });
 
+  test(
+    'detects an expired hold using UTC time and does not expire confirmed bookings',
+    () {
+      final now = DateTime.utc(2026, 12, 22, 18);
+      expect(
+        emptyLegPaymentHoldExpired(
+          'held',
+          DateTime.utc(2026, 12, 22, 17, 59),
+          now: now,
+        ),
+        isTrue,
+      );
+      expect(
+        emptyLegPaymentHoldExpired(
+          'held',
+          DateTime.utc(2026, 12, 22, 18, 1),
+          now: now,
+        ),
+        isFalse,
+      );
+      expect(emptyLegPaymentHoldExpired('expired', null, now: now), isTrue);
+      expect(
+        emptyLegPaymentHoldExpired(
+          'confirmed',
+          DateTime.utc(2026, 12, 22, 17),
+          now: now,
+        ),
+        isFalse,
+      );
+    },
+  );
+
   test('payment progress uses dynamic net paid amount and clamps safely', () {
     expect(emptyLegPaidProgress(10000, 5000, 0), 0.5);
     expect(emptyLegPaidProgress(10000, 10000, 0), 1.0);

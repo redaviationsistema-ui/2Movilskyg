@@ -1,5 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../config/api_environment_scope.dart';
+
 abstract interface class SessionStorage {
   Future<String?> readToken();
   Future<void> writeToken(String token);
@@ -8,10 +10,12 @@ abstract interface class SessionStorage {
 
 class SecureSessionStorage implements SessionStorage {
   SecureSessionStorage({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _tokenKey = ApiEnvironmentScope.storageKey(_legacyTokenKey);
 
-  static const _tokenKey = 'red_sky_backend_bearer_token';
+  static const _legacyTokenKey = 'red_sky_backend_bearer_token';
   final FlutterSecureStorage _storage;
+  final String _tokenKey;
 
   @override
   Future<String?> readToken() => _storage.read(key: _tokenKey);

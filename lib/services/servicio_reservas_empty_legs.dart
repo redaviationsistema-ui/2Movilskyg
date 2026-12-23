@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/cliente_api.dart';
+import '../core/config/api_environment_scope.dart';
 import '../models/empty_legs/empty_leg_booking.dart';
 import '../models/empty_legs/empty_leg_reschedule_proposal.dart';
 
@@ -114,10 +115,12 @@ class EmptyLegIntent {
 
 class EmptyLegIntentStore {
   EmptyLegIntentStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _key = ApiEnvironmentScope.storageKey(_legacyKey);
 
   final FlutterSecureStorage _storage;
-  static const _key = 'red_sky_empty_leg_pending_intent';
+  static const _legacyKey = 'red_sky_empty_leg_pending_intent';
+  final String _key;
   static const _ios = IOSOptions(
     accessibility: KeychainAccessibility.first_unlock_this_device,
   );

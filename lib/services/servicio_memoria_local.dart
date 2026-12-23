@@ -1,6 +1,8 @@
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
+import '../core/config/api_environment_scope.dart';
+
 class LocalCacheService {
   static const _dbName = 'reservation_cache.db';
   static const _dbVersion = 4;
@@ -94,7 +96,7 @@ class LocalCacheService {
 
   Future<String> _databasePath() async {
     final dbPath = await getDatabasesPath();
-    return path.join(dbPath, _dbName);
+    return path.join(dbPath, ApiEnvironmentScope.databaseName(_dbName));
   }
 
   bool _isReadonlyDatabaseError(Object error) {

@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_theme.dart';
+import 'core/config/app_environment.dart';
 import 'core/auth/notification_open_policy.dart';
 import 'core/replay_guard.dart';
 import 'providers/proveedor_autenticacion.dart';
@@ -27,6 +28,12 @@ import 'screens/cliente/empty_legs/pantalla_empty_legs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    AppEnvironment.current;
+  } on StateError catch (error) {
+    runApp(_EnvironmentNotConfiguredApp(message: error.message.toString()));
+    return;
+  }
   debugPaintBaselinesEnabled = false;
   debugPaintSizeEnabled = false;
   debugPaintPointersEnabled = false;
@@ -48,6 +55,37 @@ Future<void> main() async {
   }
 
   runApp(const MyApp());
+}
+
+class _EnvironmentNotConfiguredApp extends StatelessWidget {
+  const _EnvironmentNotConfiguredApp({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    home: Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off, size: 42),
+              const SizedBox(height: 16),
+              const Text(
+                'Entorno DEMO no configurado',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(message, textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -349,6 +387,20 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
       themeMode: ThemeMode.system,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
+      builder: (context, child) {
+        if (!AppEnvironment.current.showsEnvironmentBadge) return child!;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            child ?? const SizedBox.shrink(),
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 8,
+              right: 12,
+              child: const IgnorePointer(child: _DemoEnvironmentBadge()),
+            ),
+          ],
+        );
+      },
       locale: const Locale('es', 'MX'),
       supportedLocales: const [
         Locale('es', 'MX'),
@@ -363,4 +415,35 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
       home: const AuthGateScreen(),
     );
   }
+}
+
+class _DemoEnvironmentBadge extends StatelessWidget {
+  const _DemoEnvironmentBadge();
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFD166),
+      borderRadius: BorderRadius.circular(6),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x55000000),
+          blurRadius: 5,
+          offset: Offset(0, 2),
+        ),
+      ],
+    ),
+    child: const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      child: Text(
+        'DEMO',
+        style: TextStyle(
+          color: Color(0xFF1B2533),
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.8,
+        ),
+      ),
+    ),
+  );
 }

@@ -11,6 +11,7 @@ import '../../../core/acceso_comercial_cliente.dart';
 import '../../../core/cliente_api.dart';
 import '../../../core/payment_authorization_state.dart';
 import '../../../core/replay_guard.dart';
+import '../../../core/stripe_mode_compatibility.dart';
 import '../../../core/stripe_checkout_flow.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
@@ -375,6 +376,11 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             'reservation_id': effectiveReservationId,
           },
         );
+        if (_intentReservationId(intent) != effectiveReservationId) {
+          throw const ApiException(
+            'El intento de pago no corresponde a esta reservación.',
+          );
+        }
       }
       final publishableKey = _publishableKey(intent);
       final clientSecret = _clientSecret(intent);
@@ -397,6 +403,15 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       if (clientSecret.isEmpty) {
         throw const ApiException(
           'El backend no devolvio client_secret para habilitar la tarjeta en este flujo.',
+        );
+      }
+      if (!widget.commercialAccessMode &&
+          !StripeModeCompatibility.matches(
+            _paymentMode(intent),
+            publishableKey,
+          )) {
+        throw const ApiException(
+          'El modo de Stripe no coincide con la clave autorizada por Laravel.',
         );
       }
 
@@ -1330,14 +1345,16 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool get _reservationRefunded {
     if (widget.commercialAccessMode) return false;
-    final summaryStatus = _charterFinancialSummary['financial_status']
-        ?.toString()
-        .trim()
-        .toLowerCase();
-    final paymentStatus = _firstTextFromMaps(const ['payment_status', 'status'], [
-      widget.request,
-      _asStringKeyMap(widget.request['reservation']),
-    ]).trim().toLowerCase();
+    final summaryStatus =
+        _charterFinancialSummary['financial_status']
+            ?.toString()
+            .trim()
+            .toLowerCase();
+    final paymentStatus =
+        _firstTextFromMaps(
+          const ['payment_status', 'status'],
+          [widget.request, _asStringKeyMap(widget.request['reservation'])],
+        ).trim().toLowerCase();
     return summaryStatus == 'refunded' || paymentStatus == 'refunded';
   }
 
@@ -1593,6 +1610,16 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         if (publishableKey.isEmpty) {
           throw const ApiException(
             'El backend no devolvio la llave publica de Stripe para confirmar el pago.',
+          );
+        }
+
+        if (!widget.commercialAccessMode &&
+            !StripeModeCompatibility.matches(
+              _paymentMode(intent),
+              publishableKey,
+            )) {
+          throw const ApiException(
+            'El modo de Stripe no coincide con la clave autorizada por Laravel.',
           );
         }
 
@@ -3602,6 +3629,27 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         .toString()
         .trim()
         .toLowerCase();
+  }
+
+  String _paymentMode(Map<String, dynamic> payload) {
+    final data = payload['data'];
+    return (payload['payment_mode'] ??
+            payload['stripe_mode'] ??
+            (data is Map ? data['payment_mode'] : null) ??
+            (data is Map ? data['stripe_mode'] : null) ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+  }
+
+  String _intentReservationId(Map<String, dynamic> payload) {
+    final data = payload['data'];
+    return (payload['reservation_id'] ??
+            (data is Map ? data['reservation_id'] : null) ??
+            '')
+        .toString()
+        .trim();
   }
 
   String _paymentIntentId(Map<String, dynamic> payload) {

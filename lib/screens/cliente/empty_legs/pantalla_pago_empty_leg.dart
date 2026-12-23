@@ -41,6 +41,16 @@ String emptyLegTimeRemaining(DateTime expiresAt, DateTime now) {
 bool emptyLegIsFullyPaid(String financialStatus, int outstandingMinor) =>
     financialStatus == 'paid' && outstandingMinor <= 0;
 
+bool emptyLegPaymentHoldExpired(
+  String bookingStatus,
+  DateTime? expiresAt, {
+  DateTime? now,
+}) =>
+    bookingStatus == 'expired' ||
+    (bookingStatus == 'held' &&
+        expiresAt != null &&
+        !expiresAt.isAfter((now ?? DateTime.now()).toUtc()));
+
 class EmptyLegPaymentScreen extends StatefulWidget {
   const EmptyLegPaymentScreen({
     super.key,
@@ -79,6 +89,10 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     if (!_valid) return;
     final state = context.read<EmptyLegPaymentProvider>();
     await state.refresh(widget.bookingId);
+    if (!mounted || !_valid) return;
+    if (state.availability?.financialStatus == 'paid') {
+      await context.read<EmptyLegContractProvider>().refresh(widget.bookingId);
+    }
     final active = state.currentPayment;
     if (_valid && active != null && active.isActive) {
       await state.reconcile(widget.bookingId, active.id);
@@ -176,6 +190,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
               : null,
     );
     final state = context.watch<EmptyLegPaymentProvider>();
+    final contractState = context.watch<EmptyLegContractProvider>().state;
     final availability = state.availability;
     final paymentAttempt = state.currentPayment ?? availability?.activeAttempt;
     final active = paymentAttempt?.isActive == true ? paymentAttempt : null;
@@ -207,6 +222,10 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
               'pending',
               'processing',
             }.contains(active.status));
+    final holdExpired = emptyLegPaymentHoldExpired(
+      availability?.bookingStatus ?? 'unknown',
+      availability?.expiresAt,
+    );
     final latestPayment =
         state.history?.payments.isNotEmpty == true
             ? state.history!.payments.first
@@ -262,6 +281,12 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                             _JourneyProgress(
                               financialStatus: availability.financialStatus,
                               bookingStatus: availability.bookingStatus,
+                              contractComplete:
+                                  contractState?.bookingId ==
+                                      widget.bookingId &&
+                                  (contractState?.signed == true ||
+                                      contractState?.signedDocumentAvailable ==
+                                          true),
                             ),
                             if (bookingSnapshot != null)
                               _ItineraryCard(
@@ -287,6 +312,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                               isFullyPaid: isFullyPaid,
                               isDepositReceived: isDepositReceived,
                               isProcessing: isProcessing,
+                              holdExpired: holdExpired,
                               balanceDueAt: availability.balanceDueAt,
                               expiresAt: availability.expiresAt,
                             ),
@@ -327,6 +353,11 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                                     () => state.recoverActiveAttempt(
                                       widget.bookingId,
                                     ),
+                              )
+                            else if (active == null && holdExpired)
+                              const _PaymentNotice(
+                                text:
+                                    'El apartado venció y ya no admite pagos nuevos. Actualiza el estado o consulta Empty Legs disponibles.',
                               )
                             else if (!isFullyPaid &&
                                 availability.actions.isNotEmpty)
@@ -381,10 +412,12 @@ class _JourneyProgress extends StatelessWidget {
   const _JourneyProgress({
     required this.financialStatus,
     required this.bookingStatus,
+    required this.contractComplete,
   });
 
   final String financialStatus;
   final String bookingStatus;
+  final bool contractComplete;
 
   @override
   Widget build(BuildContext context) {
@@ -395,7 +428,7 @@ class _JourneyProgress extends StatelessWidget {
     }.contains(bookingStatus);
     final deposit = const {'partially_paid', 'paid'}.contains(financialStatus);
     final settled = financialStatus == 'paid';
-    final complete = [reserved, deposit, settled, false];
+    final complete = [reserved, deposit, settled, contractComplete];
     const labels = ['Apartado', 'Anticipo', 'Liquidación', 'Contrato'];
     final doneCount = complete.where((step) => step).length;
     return _PaymentCard(
@@ -564,12 +597,13 @@ class _PaymentStatusCard extends StatelessWidget {
     required this.isFullyPaid,
     required this.isDepositReceived,
     required this.isProcessing,
+    required this.holdExpired,
     required this.balanceDueAt,
     required this.expiresAt,
   });
 
   final String financialStatus, bookingStatus;
-  final bool isFullyPaid, isDepositReceived, isProcessing;
+  final bool isFullyPaid, isDepositReceived, isProcessing, holdExpired;
   final DateTime? balanceDueAt, expiresAt;
 
   @override
@@ -593,7 +627,7 @@ class _PaymentStatusCard extends StatelessWidget {
       icon = Icons.hourglass_top_rounded;
       title = 'Tu pago está en procesamiento';
       message = 'Estamos esperando la confirmación del servidor.';
-    } else if (bookingStatus == 'expired') {
+    } else if (holdExpired || bookingStatus == 'expired') {
       iconColor = ClientThemeColors.muted;
       icon = Icons.event_busy_rounded;
       title = 'El apartado venció';
@@ -656,7 +690,9 @@ class _PaymentStatusCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(message),
-                  if (bookingStatus == 'held' && expiresAt != null) ...[
+                  if (bookingStatus == 'held' &&
+                      expiresAt != null &&
+                      !holdExpired) ...[
                     const SizedBox(height: 4),
                     Text(
                       emptyLegTimeRemaining(expiresAt!, DateTime.now()),

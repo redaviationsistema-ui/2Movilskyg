@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/cliente_api.dart';
+import '../core/config/api_environment_scope.dart';
 import '../models/empty_legs/empty_leg_booking.dart';
 import '../models/empty_legs/empty_leg_payment.dart';
 
@@ -251,13 +252,15 @@ abstract interface class EmptyLegPaymentJournalStore {
 
 class EmptyLegPaymentIntentJournal implements EmptyLegPaymentJournalStore {
   EmptyLegPaymentIntentJournal({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _storageKey = ApiEnvironmentScope.storageKey(_legacyStorageKey);
 
-  static const _storageKey = 'red_sky_empty_leg_payment_journal_v1';
+  static const _legacyStorageKey = 'red_sky_empty_leg_payment_journal_v1';
   static const _ios = IOSOptions(
     accessibility: KeychainAccessibility.first_unlock_this_device,
   );
   final FlutterSecureStorage _storage;
+  final String _storageKey;
 
   Future<Map<String, dynamic>> _readAll() async {
     final raw = await _storage.read(key: _storageKey, iOptions: _ios);
