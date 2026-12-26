@@ -2,6 +2,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:red_sky/screens/cliente/empty_legs/pantalla_pago_empty_leg.dart';
 
 void main() {
+  test('journey progress uses the three required stages', () {
+    final stages = emptyLegJourneySteps(
+      financialStatus: 'unpaid',
+      contractComplete: false,
+    );
+    expect(stages, hasLength(3));
+    expect(stages.map((stage) => stage.status), [
+      EmptyLegJourneyStepStatus.active,
+      EmptyLegJourneyStepStatus.pending,
+      EmptyLegJourneyStepStatus.pending,
+    ]);
+  });
+
+  test('deposit completion makes Contract the active stage', () {
+    final stages = emptyLegJourneySteps(
+      financialStatus: 'partially_paid',
+      contractComplete: false,
+    );
+    expect(stages.map((stage) => stage.status), [
+      EmptyLegJourneyStepStatus.complete,
+      EmptyLegJourneyStepStatus.active,
+      EmptyLegJourneyStepStatus.pending,
+    ]);
+  });
+
+  test('signed contract makes Liquidación the active stage', () {
+    final stages = emptyLegJourneySteps(
+      financialStatus: 'partially_paid',
+      contractComplete: true,
+    );
+    expect(stages.map((stage) => stage.status), [
+      EmptyLegJourneyStepStatus.complete,
+      EmptyLegJourneyStepStatus.complete,
+      EmptyLegJourneyStepStatus.active,
+    ]);
+  });
+
+  test(
+    'legacy paid booking with a pending contract is not shown as complete',
+    () {
+      final stages = emptyLegJourneySteps(
+        financialStatus: 'paid',
+        contractComplete: false,
+      );
+      expect(stages.map((stage) => stage.status), [
+        EmptyLegJourneyStepStatus.complete,
+        EmptyLegJourneyStepStatus.active,
+        EmptyLegJourneyStepStatus.complete,
+      ]);
+    },
+  );
+
+  test('process is complete only after payment and contract confirmation', () {
+    final stages = emptyLegJourneySteps(
+      financialStatus: 'paid',
+      contractComplete: true,
+    );
+    expect(
+      stages.map((stage) => stage.status),
+      everyElement(EmptyLegJourneyStepStatus.complete),
+    );
+  });
+
   test('booking and financial states are translated for passengers', () {
     expect(emptyLegBookingStatusLabel('held'), 'Apartado temporal');
     expect(emptyLegBookingStatusLabel('confirmed'), 'Reservación confirmada');
@@ -21,7 +84,7 @@ void main() {
   });
 
   test(
-    'multiple Stripe readiness reasons collapse into one customer message',
+    'multiple Stripe setup reasons collapse into a nontechnical message',
     () {
       final message = emptyLegPaymentUnavailableMessage(
         const [
@@ -34,9 +97,34 @@ void main() {
       );
       expect(
         message,
-        'El pago en línea no está disponible por el momento. Inténtalo más tarde.',
+        'La configuración de pagos de este entorno todavía no está disponible.',
       );
       expect(message, isNot(contains('stripe_')));
+    },
+  );
+
+  test('settlement lock explains that contract signature comes first', () {
+    expect(
+      emptyLegPaymentUnavailableMessage(
+        const ['contract_signature_required'],
+        paymentsEnabled: true,
+        sheetConfigured: true,
+      ),
+      'Para realizar la liquidación de tu vuelo, primero debes leer y firmar el contrato.',
+    );
+  });
+
+  test(
+    'Stripe environment setup does not look like a temporary network error',
+    () {
+      expect(
+        emptyLegPaymentUnavailableMessage(
+          const ['stripe_test_secret_required'],
+          paymentsEnabled: true,
+          sheetConfigured: true,
+        ),
+        'La configuración de pagos de este entorno todavía no está disponible.',
+      );
     },
   );
 
@@ -74,9 +162,65 @@ void main() {
     expect(emptyLegIsFullyPaid('partially_refunded', 0), isFalse);
   });
 
-  test('payment actions are named for passengers', () {
-    expect(emptyLegPaymentActionLabel('deposit'), 'Pagar anticipo');
-    expect(emptyLegPaymentActionLabel('balance'), 'Liquidar saldo');
+  test('confirmed deposit unlocks contract before balance settlement', () {
+    expect(
+      emptyLegDepositIsConfirmed(
+        financialStatus: 'partially_paid',
+        paidMinor: 5000,
+        refundedMinor: 0,
+        depositMinor: 5000,
+        outstandingMinor: 5000,
+      ),
+      isTrue,
+    );
+    expect(
+      emptyLegDepositIsConfirmed(
+        financialStatus: 'unpaid',
+        paidMinor: 5000,
+        refundedMinor: 0,
+        depositMinor: 5000,
+        outstandingMinor: 5000,
+      ),
+      isFalse,
+    );
+    expect(
+      emptyLegDepositIsConfirmed(
+        financialStatus: 'partially_paid',
+        paidMinor: 5000,
+        refundedMinor: 500,
+        depositMinor: 5000,
+        outstandingMinor: 5500,
+      ),
+      isFalse,
+    );
+  });
+
+  test('zero deposit requires full payment before documentation', () {
+    expect(
+      emptyLegDepositIsConfirmed(
+        financialStatus: 'partially_paid',
+        paidMinor: 500,
+        refundedMinor: 0,
+        depositMinor: 0,
+        outstandingMinor: 500,
+      ),
+      isFalse,
+    );
+    expect(
+      emptyLegDepositIsConfirmed(
+        financialStatus: 'paid',
+        paidMinor: 1000,
+        refundedMinor: 0,
+        depositMinor: 0,
+        outstandingMinor: 0,
+      ),
+      isTrue,
+    );
+  });
+
+  test('payment actions use the apartado and liquidation stages', () {
+    expect(emptyLegPaymentActionLabel('deposit'), 'Pagar apartado');
+    expect(emptyLegPaymentActionLabel('balance'), 'Pagar liquidación');
     expect(emptyLegPaymentActionLabel('full'), 'Pagar total');
   });
 

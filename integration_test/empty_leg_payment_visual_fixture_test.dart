@@ -23,16 +23,16 @@ import 'package:red_sky/services/servicio_pagos_empty_legs.dart';
 
 const _scenarios = [
   'held',
-  'test',
-  'live',
-  'expired',
   'deposit-paid',
-  'processing',
-  'settled',
   'contract-pending',
+  'contract-available',
+  'signing',
   'contract-signed',
-  'history',
-  'stripe-unavailable',
+  'balance-enabled',
+  'settled',
+  'contract-rejected',
+  'refund-pending',
+  'refund-completed',
 ];
 
 class _MemorySession implements SessionStorage {
@@ -52,39 +52,34 @@ class _FixturePaymentApi implements EmptyLegPaymentApi {
 
   Map<String, dynamic> get data {
     final now = DateTime.now().toUtc();
-    final paymentMode = scenario == 'live' ? 'live' : 'test';
-    final expired = scenario == 'expired';
-    final settled = const {
-      'settled',
+    const paymentMode = 'test';
+    final settled = scenario == 'settled';
+    final legacyPaidContractPending = scenario == 'contract-pending';
+    final balanceEnabled = scenario == 'balance-enabled';
+    final depositPaid = const {
+      'deposit-paid',
       'contract-pending',
+      'contract-available',
+      'signing',
       'contract-signed',
+      'balance-enabled',
+      'contract-rejected',
     }.contains(scenario);
-    final depositPaid = scenario == 'deposit-paid';
-    final historyScenario = scenario == 'history';
-    final processing = scenario == 'processing';
+    final refundPending = scenario == 'refund-pending';
+    final refundCompleted = scenario == 'refund-completed';
+    final refundState = refundPending || refundCompleted;
     final total = 300000;
     final paid =
-        settled
+        settled || legacyPaidContractPending
             ? total
-            : depositPaid || historyScenario
-            ? 150000
-            : 0;
-    final status =
-        expired
-            ? 'expired'
-            : settled || depositPaid || historyScenario
-            ? 'confirmed'
-            : 'held';
+            : (depositPaid || refundState ? 150000 : 0);
+    final status = settled || depositPaid || refundState ? 'confirmed' : 'held';
     final actions = <String, dynamic>{
-      if (!expired &&
-          !settled &&
-          !depositPaid &&
-          !processing &&
-          scenario != 'stripe-unavailable') ...{
+      if (scenario == 'held') ...{
         'deposit': {'amount_minor': 150000},
         'full': {'amount_minor': total},
       },
-      if (depositPaid || historyScenario) 'balance': {'amount_minor': 150000},
+      if (balanceEnabled) 'balance': {'amount_minor': 150000},
     };
     Map<String, dynamic> attempt(
       String state,
@@ -108,45 +103,38 @@ class _FixturePaymentApi implements EmptyLegPaymentApi {
       'refunds': refunds,
     };
     final history =
-        historyScenario
+        refundState
             ? [
               attempt(
                 'succeeded',
                 'deposit',
                 150000,
                 received: 150000,
-                refunds: [
-                  {
-                    'id': 'visual-refund-partial',
-                    'status': 'succeeded',
-                    'amount_minor': 20000,
-                    'currency': 'USD',
-                    'reason': 'partial',
-                    'refunded_at': now.toIso8601String(),
-                  },
-                ],
-              ),
-              attempt('succeeded', 'balance', 20000, received: 20000),
-              attempt('failed', 'full', 300000),
-              attempt('cancelled', 'full', 300000),
-              attempt(
-                'succeeded',
-                'full',
-                150000,
-                received: 150000,
-                refunds: [
-                  {
-                    'id': 'visual-refund-full',
-                    'status': 'succeeded',
-                    'amount_minor': 150000,
-                    'currency': 'USD',
-                    'reason': 'full',
-                    'refunded_at': now.toIso8601String(),
-                  },
-                ],
+                refunds:
+                    refundCompleted
+                        ? [
+                          {
+                            'id': 'visual-refund-completed',
+                            'status': 'succeeded',
+                            'amount_minor': 150000,
+                            'currency': 'USD',
+                            'reason': 'visual_fixture_only',
+                            'refunded_at': now.toIso8601String(),
+                          },
+                        ]
+                        : [
+                          {
+                            'id': 'visual-refund-pending',
+                            'status': 'pending',
+                            'amount_minor': 150000,
+                            'currency': 'USD',
+                            'reason': 'visual_fixture_only',
+                            'refunded_at': null,
+                          },
+                        ],
               ),
             ]
-            : [if (processing) attempt('pending', 'deposit', 150000)];
+            : const [];
     return {
       'booking_id': 42,
       'payment_mode': paymentMode,
@@ -159,28 +147,26 @@ class _FixturePaymentApi implements EmptyLegPaymentApi {
       'deposit_minor': 150000,
       'booking_status': status,
       'financial_status':
-          settled
+          settled || legacyPaidContractPending
               ? 'paid'
-              : depositPaid || historyScenario
+              : refundPending
+              ? 'refund_pending'
+              : refundCompleted
+              ? 'refunded'
+              : depositPaid
               ? 'partially_paid'
-              : processing
-              ? 'processing'
               : 'unpaid',
       'currency': 'USD',
       'total_minor': total,
-      'paid_minor': historyScenario ? 320000 : paid,
-      'refunded_minor': historyScenario ? 170000 : 0,
-      'outstanding_minor': total - paid,
-      'next_payment_minor': total - paid,
+      'paid_minor': paid,
+      'refunded_minor': refundCompleted ? 150000 : 0,
+      'outstanding_minor': total - paid + (refundCompleted ? 150000 : 0),
+      'next_payment_minor': total - paid + (refundCompleted ? 150000 : 0),
       'passengers_required': 1,
       'passengers_complete': true,
-      'expires_at':
-          (expired
-                  ? now.subtract(const Duration(minutes: 2))
-                  : now.add(const Duration(minutes: 28)))
-              .toIso8601String(),
+      'expires_at': now.add(const Duration(minutes: 28)).toIso8601String(),
       'balance_due_at':
-          depositPaid || historyScenario
+          depositPaid || legacyPaidContractPending
               ? now.add(const Duration(days: 7)).toIso8601String()
               : null,
       'server_time': now.toIso8601String(),
@@ -189,8 +175,7 @@ class _FixturePaymentApi implements EmptyLegPaymentApi {
           scenario == 'stripe-unavailable'
               ? ['stripe_test_secret_required']
               : [],
-      'active_attempt':
-          processing ? attempt('pending', 'deposit', 150000) : null,
+      'active_attempt': null,
       '_history': history,
     };
   }
@@ -340,30 +325,50 @@ void main() {
         selectedScenario == 'all' ? _scenarios : [selectedScenario];
     expect(_scenarios, containsAll(scenarios));
     for (final scenario in scenarios) {
+      final contractSigned = const {
+        'contract-signed',
+        'balance-enabled',
+        'settled',
+      }.contains(scenario);
       final contractApi = ApiClient.forTesting(
         baseUrl: 'https://fixture.invalid/api/v1',
         httpClient: MockClient((request) async {
-          final signed =
-              request.url.path.endsWith('/contract') &&
-              scenario == 'contract-signed';
+          final isContractState = request.url.path.endsWith('/contract');
+          final signed = isContractState && contractSigned;
+          final declined = isContractState && scenario == 'contract-rejected';
+          final signing = isContractState && scenario == 'signing';
+          final available = isContractState && scenario == 'contract-available';
           return http.Response(
             jsonEncode({
               'success': true,
               'contract_state': {
                 'booking_id': 42,
-                'status': signed ? 'signed' : 'eligible',
+                'status':
+                    signed
+                        ? 'signed'
+                        : declined
+                        ? 'declined'
+                        : 'eligible',
                 'template': {'status': 'approved'},
                 'eligible': true,
                 'generation_status': signed ? 'generated' : 'not_started',
-                'signature_status': signed ? 'signed' : 'not_started',
+                'signature_status':
+                    signed
+                        ? 'signed'
+                        : declined
+                        ? 'declined'
+                        : signing
+                        ? 'signing'
+                        : 'not_started',
                 'actions': {
-                  'generate': !signed,
-                  'view_document': signed,
+                  'generate': !signed && !declined && !signing && !available,
+                  'view_document': signed || available,
                   'download_signed_document': signed,
+                  'sign': available || signing,
                 },
-                'reasons': [],
+                'reasons': declined ? ['contract_declined'] : [],
                 'contract_id': signed ? 72 : null,
-                'document_available': signed,
+                'document_available': signed || available,
                 'signed_document_available': signed,
                 'snapshot_integrity': signed,
               },
@@ -437,19 +442,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       await tester.pumpAndSettle(const Duration(milliseconds: 100));
-      expect(find.text('Pago de tu viaje'), findsOneWidget);
-      if (scenario == 'history') {
-        final scrollable = find.byType(Scrollable).first;
-        for (var i = 0; i < 5; i++) {
-          await tester.drag(scrollable, const Offset(0, -700));
-          await tester.pumpAndSettle();
-        }
-        final historyTile = find.byType(ExpansionTile);
-        expect(historyTile, findsOneWidget);
-        await tester.ensureVisible(historyTile);
-        await tester.tap(historyTile);
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('Pagos de mi viaje'), findsOneWidget);
+      expect(
+        find.text(switch (scenario) {
+          'held' => 'Pendiente de pago',
+          'deposit-paid' ||
+          'contract-available' ||
+          'signing' ||
+          'contract-signed' ||
+          'balance-enabled' ||
+          'contract-rejected' => 'Anticipo recibido',
+          'contract-pending' || 'settled' => 'Liquidado',
+          'refund-pending' => 'Reembolso en proceso',
+          'refund-completed' => 'Reembolsado',
+          _ => 'Estado actualizado',
+        }),
+        findsAtLeastNWidgets(1),
+      );
       final boundary =
           boundaryKey.currentContext!.findRenderObject()!
               as RenderRepaintBoundary;

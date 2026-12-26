@@ -41,6 +41,22 @@ String emptyLegTimeRemaining(DateTime expiresAt, DateTime now) {
 bool emptyLegIsFullyPaid(String financialStatus, int outstandingMinor) =>
     financialStatus == 'paid' && outstandingMinor <= 0;
 
+bool emptyLegDepositIsConfirmed({
+  required String financialStatus,
+  required int paidMinor,
+  required int refundedMinor,
+  required int depositMinor,
+  required int outstandingMinor,
+}) {
+  if (financialStatus != 'partially_paid' && financialStatus != 'paid') {
+    return false;
+  }
+  if (depositMinor <= 0) {
+    return emptyLegIsFullyPaid(financialStatus, outstandingMinor);
+  }
+  return paidMinor - refundedMinor >= depositMinor;
+}
+
 bool emptyLegPaymentHoldExpired(
   String bookingStatus,
   DateTime? expiresAt, {
@@ -69,7 +85,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     with WidgetsBindingObserver {
   Timer? _countdownTimer;
   int? _observedBookingId;
-  bool _lastObservedFullyPaid = false;
+  bool _lastObservedDepositConfirmed = false;
   bool _autoContractNavigationStarted = false;
 
   @override
@@ -90,7 +106,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     final state = context.read<EmptyLegPaymentProvider>();
     await state.refresh(widget.bookingId);
     if (!mounted || !_valid) return;
-    if (state.availability?.financialStatus == 'paid') {
+    if (_depositConfirmed(state.availability)) {
       await context.read<EmptyLegContractProvider>().refresh(widget.bookingId);
     }
     final active = state.currentPayment;
@@ -104,30 +120,199 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     if (!_valid) return;
     final payments = context.read<EmptyLegPaymentProvider>();
     final current = payments.availability;
-    final wasPaid =
-        current?.bookingId == widget.bookingId &&
-        current?.financialStatus == 'paid' &&
-        current!.outstandingMinor <= 0;
+    final hadConfirmedDeposit =
+        current?.bookingId == widget.bookingId && _depositConfirmed(current);
+    if ((purpose == 'deposit' || purpose == 'full') &&
+        current?.termsRequiredBeforeDeposit == true) {
+      final termsProvider = context.read<EmptyLegContractProvider>();
+      try {
+        final payload = await termsProvider.currentTerms(widget.bookingId);
+        if (!_valid) return;
+        if (payload['accepted'] != true) {
+          final terms = payload['terms'];
+          final amounts = payload['amounts'];
+          if (payload['available'] != true ||
+              terms is! Map ||
+              amounts is! Map) {
+            throw const FormatException(
+              'No hay una versión aprobada de los términos. El pago permanece bloqueado.',
+            );
+          }
+          final version = terms['version'];
+          final digest = terms['content_sha256'];
+          final content = terms['content'];
+          final currency = amounts['currency'];
+          final total = amounts['total_minor'];
+          final deposit = amounts['deposit_minor'];
+          final balance = amounts['balance_minor'];
+          final percent = amounts['deposit_percent'];
+          if (version is! String ||
+              digest is! String ||
+              content is! String ||
+              currency is! String ||
+              total is! int ||
+              deposit is! int ||
+              balance is! int ||
+              percent is! int) {
+            throw const FormatException(
+              'Laravel devolvió términos o importes incompletos.',
+            );
+          }
+          if (!mounted) return;
+          final accepted = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) {
+              var readFullTerms = false;
+              var checked = false;
+              return StatefulBuilder(
+                builder:
+                    (context, setDialogState) => AlertDialog(
+                      backgroundColor: ClientThemeColors.darkCardSoft,
+                      title: Text('Términos Empty Legs · $version'),
+                      content: SizedBox(
+                        width: 520,
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Antes de pagar el apartado, revisa estas condiciones.',
+                              ),
+                              const SizedBox(height: 12),
+                              _PaymentRow(
+                                'Importe total',
+                                emptyLegPaymentAmount(total, currency),
+                              ),
+                              _PaymentRow(
+                                'Apartado ($percent%)',
+                                emptyLegPaymentAmount(deposit, currency),
+                              ),
+                              _PaymentRow(
+                                'Liquidación restante',
+                                emptyLegPaymentAmount(balance, currency),
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Después de confirmar el apartado, deberás revisar y firmar el contrato de esta reservación. Laravel habilita la liquidación solo después de verificar la firma.',
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed:
+                                    () => setDialogState(() {
+                                      readFullTerms = !readFullTerms;
+                                      if (!readFullTerms) checked = false;
+                                    }),
+                                icon: const Icon(Icons.description_outlined),
+                                label: Text(
+                                  readFullTerms
+                                      ? 'Ocultar términos completos'
+                                      : 'Leer términos completos',
+                                ),
+                              ),
+                              if (readFullTerms)
+                                Container(
+                                  constraints: const BoxConstraints(
+                                    maxHeight: 220,
+                                  ),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: EmptyLegDesignTokens.background,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: EmptyLegDesignTokens.accent
+                                          .withValues(alpha: .55),
+                                    ),
+                                  ),
+                                  child: SingleChildScrollView(
+                                    child: SelectableText(content),
+                                  ),
+                                ),
+                              const SizedBox(height: 8),
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                value: checked,
+                                onChanged:
+                                    readFullTerms
+                                        ? (value) => setDialogState(
+                                          () => checked = value == true,
+                                        )
+                                        : null,
+                                title: Text(
+                                  'Leí y acepto la versión $version de los términos.',
+                                ),
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext, false),
+                          child: const Text('Ahora no'),
+                        ),
+                        FilledButton(
+                          onPressed:
+                              checked
+                                  ? () => Navigator.pop(dialogContext, true)
+                                  : null,
+                          child: const Text('Aceptar y continuar'),
+                        ),
+                      ],
+                    ),
+              );
+            },
+          );
+          if (accepted != true || !_valid) return;
+          await termsProvider.acceptTerms(
+            widget.bookingId,
+            version: version,
+            contentSha256: digest,
+          );
+          if (!_valid) return;
+          await payments.refresh(widget.bookingId);
+        }
+      } catch (failure) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(failure.toString())));
+        return;
+      }
+    }
     await payments.pay(widget.bookingId, purpose);
-    if (_valid && !wasPaid) await _observePaymentState(payments);
+    if (_valid && !hadConfirmedDeposit) await _observePaymentState(payments);
   }
+
+  bool _depositConfirmed(EmptyLegPaymentAvailability? current) =>
+      current != null &&
+      emptyLegDepositIsConfirmed(
+        financialStatus: current.financialStatus,
+        paidMinor: current.paidMinor,
+        refundedMinor: current.refundedMinor,
+        depositMinor: current.depositMinor,
+        outstandingMinor: current.outstandingMinor,
+      );
 
   Future<void> _observePaymentState(EmptyLegPaymentProvider payments) async {
     final current = payments.availability;
     if (current?.bookingId != widget.bookingId) return;
-    final fullyPaid =
-        current?.financialStatus == 'paid' && current!.outstandingMinor <= 0;
+    final depositConfirmed = _depositConfirmed(current);
     if (_observedBookingId != widget.bookingId) {
       _observedBookingId = widget.bookingId;
-      _lastObservedFullyPaid = fullyPaid;
+      _lastObservedDepositConfirmed = depositConfirmed;
       return;
     }
-    final justSettled = !_lastObservedFullyPaid && fullyPaid;
-    _lastObservedFullyPaid = fullyPaid;
-    if (justSettled) await _openContractAfterSettlement();
+    final justConfirmedDeposit =
+        !_lastObservedDepositConfirmed && depositConfirmed;
+    _lastObservedDepositConfirmed = depositConfirmed;
+    if (justConfirmedDeposit) await _openContractAfterDeposit();
   }
 
-  Future<void> _openContractAfterSettlement() async {
+  Future<void> _openContractAfterDeposit() async {
     if (_autoContractNavigationStarted || !_valid) return;
     final contracts = context.read<EmptyLegContractProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -137,13 +322,14 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     final authorized =
         contract?.actions.generate == true ||
         contract?.actions.viewDocument == true ||
+        contract?.actions.sign == true ||
         contract?.signed == true;
     if (!authorized) return;
     _autoContractNavigationStarted = true;
     messenger.showSnackBar(
       const SnackBar(
         content: Text(
-          'Tu viaje está totalmente pagado. Abriremos la documentación.',
+          'Anticipo confirmado. Abriremos la documentación del contrato.',
         ),
         duration: Duration(milliseconds: 900),
       ),
@@ -210,6 +396,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
           availability.financialStatus,
           availability.outstandingMinor,
         );
+    final depositConfirmed = _depositConfirmed(availability);
     final holdExpired = emptyLegPaymentHoldExpired(
       availability?.bookingStatus ?? 'unknown',
       availability?.expiresAt,
@@ -268,13 +455,11 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                             ],
                             _JourneyProgress(
                               financialStatus: availability.financialStatus,
-                              bookingStatus: availability.bookingStatus,
                               contractComplete:
                                   contractState?.bookingId ==
                                       widget.bookingId &&
-                                  (contractState?.signed == true ||
-                                      contractState?.signedDocumentAvailable ==
-                                          true),
+                                  contractState?.signed == true &&
+                                  contractState?.signedAt != null,
                             ),
                             _EconomicCard(
                               availability: availability,
@@ -328,14 +513,21 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                                 onPay: _handlePay,
                               )
                             else if (!isFullyPaid &&
-                                paymentUnavailableMessage != null)
+                                paymentUnavailableMessage != null &&
+                                (availability.unavailableReasons.isNotEmpty ||
+                                    availability.actions.isNotEmpty ||
+                                    !state.paymentsEnabled))
                               _PaymentNotice(text: paymentUnavailableMessage),
-                            if (isFullyPaid)
+                            if (depositConfirmed)
                               _ContractNextStepCard(
                                 bookingId: widget.bookingId,
                                 account: widget.account,
                                 booking: bookingSnapshot,
                                 onOpen: _openContract,
+                                onRefresh:
+                                    () => context
+                                        .read<EmptyLegContractProvider>()
+                                        .refresh(widget.bookingId),
                               ),
                           ],
                           if (state.errorMessage case final String error)
@@ -372,92 +564,167 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
 class _JourneyProgress extends StatelessWidget {
   const _JourneyProgress({
     required this.financialStatus,
-    required this.bookingStatus,
     required this.contractComplete,
   });
 
   final String financialStatus;
-  final String bookingStatus;
   final bool contractComplete;
 
   @override
   Widget build(BuildContext context) {
-    final reserved = const {
-      'held',
-      'confirmed',
-      'completed',
-    }.contains(bookingStatus);
-    final deposit = const {'partially_paid', 'paid'}.contains(financialStatus);
-    final settled = financialStatus == 'paid';
-    final complete = [reserved, deposit, settled, contractComplete];
-    const labels = ['Apartado', 'Anticipo', 'Liquidación', 'Contrato'];
-    final doneCount = complete.where((step) => step).length;
+    final steps = emptyLegJourneySteps(
+      financialStatus: financialStatus,
+      contractComplete: contractComplete,
+    );
+    const labels = ['Apartado (50%)', 'Contrato', 'Liquidación (50%)'];
+    const icons = [
+      Icons.airplane_ticket_outlined,
+      Icons.description_outlined,
+      Icons.payments_outlined,
+    ];
     return _PaymentCard(
       title: 'Tu viaje',
       children: [
+        Text(
+          emptyLegFinancialStatusLabel(financialStatus),
+          style: const TextStyle(
+            color: ClientThemeColors.accent,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (var i = 0; i < labels.length; i++)
+            for (var i = 0; i < labels.length; i++) ...[
               Expanded(
+                flex: 3,
                 child: Column(
                   children: [
                     Container(
-                      width: 26,
-                      height: 26,
+                      width: 38,
+                      height: 38,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color:
-                            complete[i]
-                                ? const Color(0xFF2E8B57)
+                            steps[i].status ==
+                                    EmptyLegJourneyStepStatus.complete
+                                ? ClientThemeColors.accent
                                 : ClientThemeColors.darkCardSoft,
                         border: Border.all(
                           color:
-                              complete[i]
-                                  ? const Color(0xFF65C98C)
-                                  : ClientThemeColors.border,
+                              steps[i].status ==
+                                      EmptyLegJourneyStepStatus.active
+                                  ? ClientThemeColors.accent
+                                  : steps[i].status ==
+                                      EmptyLegJourneyStepStatus.complete
+                                  ? ClientThemeColors.accent
+                                  : Colors.white.withValues(alpha: .34),
+                          width:
+                              steps[i].status ==
+                                      EmptyLegJourneyStepStatus.active
+                                  ? 1.6
+                                  : 1,
                         ),
                       ),
                       child: Icon(
-                        complete[i] ? Icons.check_rounded : Icons.circle,
-                        size: complete[i] ? 16 : 7,
+                        steps[i].status == EmptyLegJourneyStepStatus.complete
+                            ? Icons.check_rounded
+                            : icons[i],
+                        size: 19,
                         color:
-                            complete[i]
-                                ? Colors.white
-                                : ClientThemeColors.muted,
+                            steps[i].status ==
+                                    EmptyLegJourneyStepStatus.complete
+                                ? ClientThemeColors.textOnAccent
+                                : steps[i].status ==
+                                    EmptyLegJourneyStepStatus.active
+                                ? ClientThemeColors.accent
+                                : Colors.white,
                       ),
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 7),
                     Text(
                       labels[i],
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: complete[i] ? FontWeight.w700 : null,
+                        fontSize: 12,
+                        fontWeight:
+                            steps[i].status == EmptyLegJourneyStepStatus.pending
+                                ? FontWeight.w500
+                                : FontWeight.w700,
                         color:
-                            complete[i]
+                            steps[i].status == EmptyLegJourneyStepStatus.active
+                                ? ClientThemeColors.accent
+                                : steps[i].status ==
+                                    EmptyLegJourneyStepStatus.complete
                                 ? ClientThemeColors.text
-                                : ClientThemeColors.muted,
+                                : Colors.white.withValues(alpha: .68),
                       ),
                     ),
                   ],
                 ),
               ),
+              if (i < labels.length - 1)
+                Expanded(
+                  flex: 2,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 18),
+                    child: Container(
+                      height: 1,
+                      color:
+                          steps[i].status == EmptyLegJourneyStepStatus.complete
+                              ? ClientThemeColors.accent.withValues(alpha: .72)
+                              : Colors.white.withValues(alpha: .2),
+                    ),
+                  ),
+                ),
+            ],
           ],
-        ),
-        const SizedBox(height: 9),
-        LinearProgressIndicator(
-          value: doneCount / 4,
-          minHeight: 4,
-          backgroundColor: ClientThemeColors.darkCardSoft,
-          valueColor: const AlwaysStoppedAnimation(ClientThemeColors.accent),
-          borderRadius: BorderRadius.circular(4),
         ),
       ],
     );
   }
+}
+
+enum EmptyLegJourneyStepStatus { pending, active, complete }
+
+class EmptyLegJourneyStep {
+  const EmptyLegJourneyStep(this.status);
+
+  final EmptyLegJourneyStepStatus status;
+}
+
+List<EmptyLegJourneyStep> emptyLegJourneySteps({
+  required String financialStatus,
+  required bool contractComplete,
+}) {
+  final depositComplete = const {
+    'partially_paid',
+    'paid',
+  }.contains(financialStatus);
+  final liquidationComplete = financialStatus == 'paid';
+  final activeIndex =
+      !depositComplete
+          ? 0
+          : !contractComplete
+          ? 1
+          : !liquidationComplete
+          ? 2
+          : 3;
+  final complete = [depositComplete, contractComplete, liquidationComplete];
+  return List.generate(
+    3,
+    (index) => EmptyLegJourneyStep(
+      complete[index]
+          ? EmptyLegJourneyStepStatus.complete
+          : index == activeIndex
+          ? EmptyLegJourneyStepStatus.active
+          : EmptyLegJourneyStepStatus.pending,
+    ),
+  );
 }
 
 class _EconomicCard extends StatelessWidget {
@@ -603,8 +870,8 @@ class _AuthorizedPaymentActions extends StatelessWidget {
 }
 
 String emptyLegPaymentActionLabel(String purpose) => switch (purpose) {
-  'deposit' => 'Pagar anticipo',
-  'balance' => 'Liquidar saldo',
+  'deposit' => 'Pagar apartado',
+  'balance' => 'Pagar liquidación',
   'full' => 'Pagar total',
   _ => 'Continuar al pago',
 };
@@ -680,18 +947,53 @@ class _ContractNextStepCard extends StatefulWidget {
     required this.account,
     required this.booking,
     required this.onOpen,
+    required this.onRefresh,
   });
 
   final int bookingId;
   final String account;
   final EmptyLegBooking? booking;
   final VoidCallback onOpen;
+  final VoidCallback onRefresh;
 
   @override
   State<_ContractNextStepCard> createState() => _ContractNextStepCardState();
 }
 
 class _ContractNextStepCardState extends State<_ContractNextStepCard> {
+  Future<void> _requestCancellation(EmptyLegContractProvider provider) async {
+    final controller = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder:
+          (dialogContext) => AlertDialog(
+            title: const Text('Solicitar cancelación'),
+            content: TextField(
+              controller: controller,
+              minLines: 3,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                labelText: 'Motivo (10 caracteres mínimo)',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Volver'),
+              ),
+              FilledButton(
+                onPressed:
+                    () => Navigator.pop(dialogContext, controller.text.trim()),
+                child: const Text('Enviar solicitud'),
+              ),
+            ],
+          ),
+    );
+    controller.dispose();
+    if (reason == null || reason.length < 10 || !mounted) return;
+    await provider.requestCancellation(widget.bookingId, reason);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -709,18 +1011,34 @@ class _ContractNextStepCardState extends State<_ContractNextStepCard> {
     builder: (context, provider, _) {
       final state =
           provider.state?.bookingId == widget.bookingId ? provider.state : null;
+      final cancellation = provider.cancellation;
+      final cancellationStatus = cancellation?['status']?.toString();
+      final cancellationLabels = <String, String>{
+        'pending_policy': 'Cancelación pendiente de política aprobada',
+        'pending_approval': 'Devolución solicitada, en revisión',
+        'refund_processing': 'Devolución en proceso',
+        'review_required': 'Devolución pendiente de revisión administrativa',
+        'declined': 'Solicitud de cancelación rechazada',
+        'cancelled': 'Reservación cancelada',
+      };
       final text =
           state?.signed == true
               ? 'Tu documentación está completa.'
+              : state?.signatureStatus == 'signing'
+              ? 'La firma está en proceso. Espera la confirmación del proveedor de firma.'
+              : const {'sent', 'delivered'}.contains(state?.signatureStatus)
+              ? 'El contrato está pendiente de firma. Laravel confirmará el resultado.'
+              : state?.signatureStatus == 'declined'
+              ? 'El contrato fue rechazado. El saldo permanece bloqueado y la devolución requiere revisión administrativa.'
               : state?.templatePending == true
-              ? 'Tu viaje está totalmente pagado. La documentación contractual todavía no está disponible.'
+              ? 'Tu anticipo está confirmado. Estamos preparando la documentación contractual de tu viaje.'
               : state?.actions.viewDocument == true
               ? 'Tu contrato está disponible para consulta.'
               : state?.actions.generate == true
-              ? 'Tu viaje está totalmente pagado. Continúa con la documentación.'
-              : 'Tu viaje está totalmente pagado. Consulta el estado de la documentación.';
+              ? 'El anticipo está confirmado. Continúa con la documentación antes de liquidar el saldo.'
+              : 'El anticipo está confirmado. Consulta el estado de la documentación antes de liquidar el saldo.';
       return _PaymentCard(
-        title: 'Siguiente paso · documentación',
+        title: 'Contrato de mi vuelo',
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -744,14 +1062,81 @@ class _ContractNextStepCardState extends State<_ContractNextStepCard> {
               style: const TextStyle(color: ClientThemeColors.muted),
             ),
           ],
+          if (state?.reasons.isNotEmpty == true) ...[
+            const SizedBox(height: 7),
+            Text(
+              _emptyLegContractReason([
+                ...state!.reasons,
+                ...state.signingReasons,
+              ]),
+              style: const TextStyle(color: ClientThemeColors.muted),
+            ),
+          ],
+          if (state?.signatureStatus == 'declined') ...[
+            const SizedBox(height: 8),
+            if (cancellation != null) ...[
+              Text(
+                cancellationLabels[cancellationStatus] ??
+                    'Estado: $cancellationStatus',
+              ),
+              if (cancellation['refund_status'] != null)
+                Text(
+                  'Devolución: ${switch (cancellation['refund_status']) {
+                    'succeeded' => 'completada',
+                    'pending' || 'processing' => 'en proceso',
+                    'failed' => 'pendiente de revisión',
+                    _ => 'en revisión',
+                  }}',
+                ),
+              if (cancellation['approved_refund_minor'] is num)
+                Text(
+                  'Importe confirmado por Laravel: ${emptyLegPaymentAmount((cancellation['approved_refund_minor'] as num).toInt(), cancellation['currency']?.toString() ?? 'MXN')}',
+                ),
+              if (cancellation['refund_status'] != 'succeeded')
+                const Text(
+                  'La devolución no se mostrará como completada hasta que Laravel confirme el resultado de Stripe.',
+                ),
+            ] else
+              FilledButton.tonalIcon(
+                onPressed:
+                    provider.cancellationRequesting
+                        ? null
+                        : () => _requestCancellation(provider),
+                icon:
+                    provider.cancellationRequesting
+                        ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Icon(Icons.request_quote_outlined),
+                label: const Text('Solicitar cancelación'),
+              ),
+            if (provider.message != null) Text(provider.message!),
+          ],
           const SizedBox(height: 9),
+          TextButton.icon(
+            onPressed: provider.loading ? null : widget.onRefresh,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Actualizar estado del contrato'),
+          ),
           FilledButton.tonalIcon(
             onPressed: widget.onOpen,
             icon: const Icon(Icons.description_outlined),
             label: Text(
-              state?.actions.generate == true ||
+              state?.actions.sign == true
+                  ? 'Leer y firmar contrato'
+                  : state?.actions.downloadSignedDocument == true
+                  ? 'Consultar contrato firmado'
+                  : const {
+                    'signing',
+                    'sent',
+                    'delivered',
+                  }.contains(state?.signatureStatus)
+                  ? 'Consultar estado de firma'
+                  : state?.actions.generate == true ||
                       state?.actions.viewDocument == true
-                  ? 'Continuar a documentación'
+                  ? 'Consultar contrato'
                   : 'Consultar estado contractual',
             ),
           ),
@@ -966,6 +1351,16 @@ String? emptyLegPaymentUnavailableMessage(
   required bool paymentsEnabled,
   required bool sheetConfigured,
 }) {
+  if (reasons.contains('contract_signature_required')) {
+    return 'Para realizar la liquidación de tu vuelo, primero debes leer y firmar el contrato.';
+  }
+  if (reasons.contains('stripe_test_secret_required') ||
+      reasons.contains('stripe_test_publishable_key_required') ||
+      reasons.contains('stripe_webhook_secret_required') ||
+      reasons.contains('stripe_live_secret_required') ||
+      reasons.contains('stripe_live_publishable_key_required')) {
+    return 'La configuración de pagos de este entorno todavía no está disponible.';
+  }
   if (reasons.any((reason) => reason.startsWith('stripe_')) ||
       (paymentsEnabled && !sheetConfigured)) {
     return 'El pago en línea no está disponible por el momento. Inténtalo más tarde.';
@@ -975,6 +1370,12 @@ String? emptyLegPaymentUnavailableMessage(
   }
   if (reasons.contains('test_payments_disabled')) {
     return 'Los pagos de prueba están temporalmente deshabilitados para esta reservación.';
+  }
+  if (reasons.contains('approved_terms_unavailable')) {
+    return 'El apartado no está disponible porque todavía no hay términos aprobados para esta reservación.';
+  }
+  if (reasons.contains('terms_acceptance_required')) {
+    return 'Lee y acepta los términos aprobados para continuar con el apartado.';
   }
   if (reasons.contains('bookings_disabled')) {
     return 'Las reservaciones están temporalmente deshabilitadas.';
@@ -1000,6 +1401,40 @@ String? emptyLegPaymentUnavailableMessage(
   }
   if (reasons.isEmpty) return 'No hay pagos pendientes para esta reservación.';
   return 'No hay una opción de pago disponible para el estado actual de tu reservación.';
+}
+
+String _emptyLegContractReason(List<String> reasons) {
+  if (reasons.contains('approved_template_unavailable')) {
+    return 'La plantilla contractual aprobada aún no está disponible.';
+  }
+  if (reasons.contains('test_booking_contracts_disabled')) {
+    return 'La generación de contratos está deshabilitada para esta reservación de prueba.';
+  }
+  if (reasons.contains('test_signature_disabled')) {
+    return 'La firma no está habilitada para esta reservación de prueba.';
+  }
+  if (reasons.contains('docusign_test_unavailable')) {
+    return 'La firma electrónica de prueba no está configurada.';
+  }
+  if (reasons.contains('docusign_live_unavailable')) {
+    return 'La firma electrónica LIVE no está configurada para esta reservación.';
+  }
+  if (reasons.contains('docusign_test_webhook_unavailable')) {
+    return 'Laravel no tiene configurado el webhook seguro de DocuSign TEST.';
+  }
+  if (reasons.contains('docusign_live_webhook_unavailable')) {
+    return 'Laravel no tiene configurado el webhook seguro de DocuSign LIVE.';
+  }
+  if (reasons.contains('document_integrity_invalid')) {
+    return 'El documento requiere revisión antes de abrirlo o firmarlo.';
+  }
+  if (reasons.contains('booking_not_confirmed')) {
+    return 'La reservación todavía no cumple las condiciones para generar el contrato.';
+  }
+  if (reasons.contains('deposit_not_confirmed')) {
+    return 'Laravel aún no confirma el anticipo necesario para preparar el contrato.';
+  }
+  return 'Laravel todavía no autoriza una acción contractual. Actualiza el estado para consultar cambios.';
 }
 
 class _TestPaymentBanner extends StatelessWidget {

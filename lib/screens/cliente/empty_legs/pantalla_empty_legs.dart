@@ -8,6 +8,7 @@ import '../../../models/aeropuerto.dart';
 import '../../../core/app_theme.dart';
 import '../../../models/empty_legs/empty_leg.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
+import '../../../models/empty_legs/empty_leg_contract.dart';
 import '../../../models/empty_legs/empty_leg_payment.dart';
 import '../../../models/empty_legs/empty_leg_reschedule_proposal.dart';
 import '../../../providers/proveedor_autenticacion.dart';

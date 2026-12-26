@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/app_theme.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
@@ -124,6 +125,41 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
     }
   }
 
+  Future<void> _sign() async {
+    if (!_valid) return;
+    final contracts = context.read<EmptyLegContractProvider>();
+    try {
+      final signature = await contracts.startSignature(widget.bookingId);
+      if (!mounted || !_valid) return;
+      if (signature.waitingForRepresentative) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'El representante autorizado debe firmar primero. Actualiza el estado después de su firma.',
+            ),
+          ),
+        );
+        return;
+      }
+      final uri = signature.uri;
+      if (uri == null) {
+        throw const FormatException('Laravel no autorizó abrir la firma.');
+      }
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir la firma segura.')),
+        );
+      }
+      // The app-resume callback refreshes Laravel; the return URL is never treated as proof.
+    } catch (failure) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(failure.toString())));
+    }
+  }
+
   void _returnToBooking() {
     final navigator = Navigator.of(context);
     var foundBooking = false;
@@ -215,6 +251,7 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
                             onPayment: _openPayment,
                             onView: () => _download(signed: false),
                             onViewSigned: () => _download(signed: true),
+                            onSign: _sign,
                           ),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
@@ -242,14 +279,20 @@ class _ContractProgress extends StatelessWidget {
     final financial = booking?.financial?.status;
     final settled = financial == 'paid' || financial == 'settled';
     final contractDone = state?.signed == true;
-    final stages = [
-      booking != null,
-      booking?.status == EmptyLegBookingStatus.confirmed ||
-          booking?.status == EmptyLegBookingStatus.completed,
-      settled,
-      contractDone,
-    ];
-    const labels = ['Apartado', 'Confirmado', 'Liquidado', 'Contrato'];
+    final depositConfirmed =
+        financial == 'partially_paid' ||
+        settled ||
+        (booking?.financial?.paidMinor ?? 0) > 0;
+    final stages = [depositConfirmed, contractDone, settled];
+    final activeIndex =
+        !depositConfirmed
+            ? 0
+            : !contractDone
+            ? 1
+            : !settled
+            ? 2
+            : -1;
+    const labels = ['Apartado (50%)', 'Contrato', 'Liquidación (50%)'];
     return _ContractPanel(
       title: 'Progreso del viaje',
       child: Column(
@@ -263,17 +306,31 @@ class _ContractProgress extends StatelessWidget {
                       Icon(
                         stages[index]
                             ? Icons.check_circle_rounded
+                            : activeIndex == index
+                            ? Icons.radio_button_checked_rounded
                             : Icons.circle_outlined,
                         color:
                             stages[index]
                                 ? const Color(0xFF56C98B)
+                                : activeIndex == index
+                                ? ClientThemeColors.accent
                                 : ClientThemeColors.muted,
                       ),
                       const SizedBox(height: 4),
                       Text(
                         labels[index],
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 10),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight:
+                              activeIndex == index
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                          color:
+                              activeIndex == index
+                                  ? ClientThemeColors.accent
+                                  : null,
+                        ),
                       ),
                     ],
                   ),
@@ -341,19 +398,22 @@ class _ContractStateCard extends StatelessWidget {
     required this.onPayment,
     required this.onView,
     required this.onViewSigned,
+    required this.onSign,
   });
 
   final EmptyLegContractState? state;
   final bool loading, generating, downloading;
   final String? error, message;
   final VoidCallback onRefresh, onGenerate, onPayment, onView, onViewSigned;
+  final VoidCallback onSign;
 
   @override
   Widget build(BuildContext context) {
     final value = state;
     final pendingSettlement =
+        value?.status == 'pending_deposit' ||
         value?.status == 'pending_settlement' ||
-        value?.reasons.contains('settlement_not_confirmed') == true;
+        value?.reasons.contains('deposit_not_confirmed') == true;
     final templatePending = value?.templatePending == true;
     final text =
         value == null
@@ -361,9 +421,9 @@ class _ContractStateCard extends StatelessWidget {
             : value.signed
             ? 'Tu documentación está completa.'
             : templatePending
-            ? 'Tu viaje está totalmente pagado. La documentación contractual todavía no está disponible.'
+            ? 'Tu anticipo está confirmado. Estamos preparando la documentación contractual de tu viaje.'
             : pendingSettlement
-            ? 'Completa el pago de tu viaje para continuar con la documentación contractual.'
+            ? 'Completa el anticipo para continuar con la documentación contractual.'
             : switch (value.status) {
               'available_to_generate' =>
                 'La documentación está lista para prepararse.',
@@ -432,6 +492,13 @@ class _ContractStateCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(error!, style: const TextStyle(color: Color(0xFFFFC27A))),
           ],
+          if (value?.reasons.isNotEmpty == true) ...[
+            const SizedBox(height: 8),
+            Text(
+              _contractReason([...value!.reasons, ...value.signingReasons]),
+              style: const TextStyle(color: ClientThemeColors.muted),
+            ),
+          ],
           if (message != null) ...[
             const SizedBox(height: 8),
             Text(message!, style: const TextStyle(color: Color(0xFF8BD8A8))),
@@ -475,11 +542,10 @@ class _ContractStateCard extends StatelessWidget {
               ),
             ),
           if (value?.actions.sign == true)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'La firma electrónica todavía no está disponible para Empty Legs.',
-              ),
+            FilledButton.icon(
+              onPressed: onSign,
+              icon: const Icon(Icons.draw_outlined),
+              label: const Text('Firmar contrato'),
             ),
           if (!pendingSettlement &&
               value?.actions.generate != true &&
@@ -490,10 +556,47 @@ class _ContractStateCard extends StatelessWidget {
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Consultar estado'),
             ),
+          if (templatePending)
+            TextButton.icon(
+              onPressed: loading ? null : onRefresh,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Actualizar disponibilidad del contrato'),
+            ),
         ],
       ),
     );
   }
+}
+
+String _contractReason(List<String> reasons) {
+  if (reasons.contains('approved_template_unavailable')) {
+    return 'La plantilla contractual aprobada aún no está disponible.';
+  }
+  if (reasons.contains('test_booking_contracts_disabled')) {
+    return 'Laravel no permite generar contratos para esta reservación de prueba.';
+  }
+  if (reasons.contains('test_signature_disabled')) {
+    return 'Laravel no permite firmar este contrato de prueba.';
+  }
+  if (reasons.contains('docusign_test_unavailable')) {
+    return 'La conexión de firma electrónica de prueba aún no está configurada.';
+  }
+  if (reasons.contains('docusign_live_unavailable')) {
+    return 'La firma electrónica LIVE no está configurada para esta reservación.';
+  }
+  if (reasons.contains('docusign_test_webhook_unavailable')) {
+    return 'Laravel no tiene configurado el webhook seguro de DocuSign TEST.';
+  }
+  if (reasons.contains('docusign_live_webhook_unavailable')) {
+    return 'Laravel no tiene configurado el webhook seguro de DocuSign LIVE.';
+  }
+  if (reasons.contains('document_integrity_invalid')) {
+    return 'La integridad del documento requiere revisión. No lo abras ni lo firmes.';
+  }
+  if (reasons.contains('deposit_not_confirmed')) {
+    return 'Laravel aún no confirma el anticipo.';
+  }
+  return 'Laravel todavía no habilita una acción contractual. Actualiza el estado para volver a consultar.';
 }
 
 class _ContractDate extends StatelessWidget {

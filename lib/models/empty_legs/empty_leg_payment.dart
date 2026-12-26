@@ -31,6 +31,9 @@ class EmptyLegPaymentAvailability {
       paymentMode = _paymentString(json['payment_mode'], fallback: 'unknown'),
       paymentsEnabled = json['payments_enabled'] == true,
       paymentsAvailable = json['payments_available'] == true,
+      termsRequiredBeforeDeposit =
+          json['terms'] is Map &&
+          (json['terms'] as Map)['required_before_deposit'] == true,
       stripePublishableKey = _paymentString(json['stripe_publishable_key']),
       depositMinor = _paymentInt(json['deposit_minor']),
       bookingStatus = _paymentString(
@@ -77,6 +80,7 @@ class EmptyLegPaymentAvailability {
   final String bookingStatus, financialStatus, currency, paymentMode;
   final bool passengersComplete;
   final bool paymentsEnabled, paymentsAvailable;
+  final bool termsRequiredBeforeDeposit;
   final String stripePublishableKey;
   final DateTime? expiresAt, balanceDueAt, serverTime;
   final Map<String, EmptyLegPaymentAction> actions;

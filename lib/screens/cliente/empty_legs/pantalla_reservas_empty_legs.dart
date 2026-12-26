@@ -1098,6 +1098,7 @@ class _BookingScreenState extends State<_BookingScreen>
         context.select<AuthProvider, String?>(_clientId) == widget.account;
     final state = context.watch<EmptyLegBookingProvider>();
     final paymentState = context.watch<EmptyLegPaymentProvider>();
+    final contractProvider = context.watch<EmptyLegContractProvider>();
     final booking = state.detail?.id == widget.id ? state.detail : null;
     final availability =
         paymentState.availabilityFresh &&
@@ -1145,6 +1146,21 @@ class _BookingScreenState extends State<_BookingScreen>
                     ),
                     const SizedBox(height: 16),
                     _BookingBoardingPass(booking: booking),
+                    const SizedBox(height: 14),
+                    _TripProgressCard(
+                      booking: booking,
+                      availability: availability,
+                      contract:
+                          contractProvider.state?.bookingId == widget.id
+                              ? contractProvider.state
+                              : null,
+                      contractLoading: contractProvider.loading,
+                      paymentError: paymentState.errorMessage,
+                      onRefresh: _refreshAll,
+                      onPayments: () => _openPayments(booking),
+                      onContract: () => _openDocuments(booking),
+                      onHistory: _openPaymentHistory,
+                    ),
                     if (booking.status == EmptyLegBookingStatus.held) ...[
                       const SizedBox(height: 12),
                       _TemporaryHoldNotice(remaining: state.remaining),
@@ -1486,6 +1502,445 @@ class _TemporaryHoldNotice extends StatelessWidget {
         ],
       ],
     ),
+  );
+}
+
+class _TripProgressCard extends StatelessWidget {
+  const _TripProgressCard({
+    required this.booking,
+    required this.availability,
+    required this.contract,
+    required this.contractLoading,
+    required this.paymentError,
+    required this.onRefresh,
+    required this.onPayments,
+    required this.onContract,
+    required this.onHistory,
+  });
+
+  final EmptyLegBooking booking;
+  final EmptyLegPaymentAvailability? availability;
+  final EmptyLegContractState? contract;
+  final bool contractLoading;
+  final String? paymentError;
+  final Future<void> Function() onRefresh;
+  final VoidCallback onPayments, onContract, onHistory;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = availability;
+    final total = value?.totalMinor ?? 0;
+    final paid = value?.paidMinor ?? 0;
+    final outstanding = value?.outstandingMinor ?? 0;
+    final deposit = value?.depositMinor ?? booking.amounts.deposit;
+    final depositDone = value != null && paid >= deposit && deposit > 0;
+    final contractDone = contract?.signed == true;
+    final settlementDone = value != null && outstanding == 0 && paid >= total;
+    final paymentAction = _mainPaymentAction(value);
+    final title = _nextStepTitle(value, paymentAction);
+    final body = _nextStepBody(value, paymentAction);
+    final onAction = _nextStepCallback(value, paymentAction);
+    final actionLabel = _nextStepButton(value, paymentAction);
+
+    return _Panel(
+      borderColor: EmptyLegDesignTokens.accent.withValues(alpha: .72),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Estado de tu viaje',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _TripStage(
+                  label: 'Apartado (${booking.amounts.depositPercent}%)',
+                  done: depositDone,
+                  current:
+                      !depositDone &&
+                      booking.status == EmptyLegBookingStatus.held,
+                ),
+              ),
+              const _TripConnector(),
+              Expanded(
+                child: _TripStage(
+                  label: 'Contrato',
+                  done: contractDone,
+                  current: depositDone && !contractDone,
+                ),
+              ),
+              const _TripConnector(),
+              Expanded(
+                child: _TripStage(
+                  label:
+                      'Liquidación (${100 - booking.amounts.depositPercent}%)',
+                  done: settlementDone,
+                  current: contractDone && !settlementDone,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (value == null)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    paymentError == null
+                        ? 'Consultando importes y autorizaciones con Laravel…'
+                        : 'No se pudo actualizar el estado financiero. Los pagos permanecen bloqueados.',
+                    style: const TextStyle(fontSize: 12, height: 1.35),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Actualizar estado',
+                  onPressed: onRefresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            )
+          else ...[
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                _TripAmount(
+                  label: 'Total',
+                  amount: total,
+                  currency: value.currency,
+                ),
+                _TripAmount(
+                  label: 'Pagado',
+                  amount: paid,
+                  currency: value.currency,
+                ),
+                _TripAmount(
+                  label: 'Saldo',
+                  amount: outstanding,
+                  currency: value.currency,
+                ),
+                Text(
+                  '${total > 0 ? ((paid * 100) / total).round() : 0}% pagado · ${value.financialStatus}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: EmptyLegDesignTokens.accent.withValues(alpha: .08),
+                border: Border.all(
+                  color: EmptyLegDesignTokens.accent.withValues(alpha: .55),
+                ),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Siguiente paso',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    body,
+                    style: const TextStyle(fontSize: 12, height: 1.35),
+                  ),
+                  if (actionLabel != null && onAction != null) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: onAction,
+                        icon: Icon(
+                          paymentAction == 'deposit' ||
+                                  paymentAction == 'full' ||
+                                  paymentAction == 'balance'
+                              ? Icons.lock_outline_rounded
+                              : Icons.arrow_forward_rounded,
+                        ),
+                        label: Text(actionLabel),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: EmptyLegDesignTokens.accent,
+                          foregroundColor: EmptyLegDesignTokens.background,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (value.unavailableReasons.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Pago no disponible: ${value.unavailableReasons.join(', ')}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String? _mainPaymentAction(EmptyLegPaymentAvailability? value) {
+    if (value == null || !value.paymentsAvailable || value.actions.isEmpty) {
+      return null;
+    }
+    if (value.actions.containsKey('balance')) {
+      return 'balance';
+    }
+    if (value.actions.containsKey('deposit')) {
+      return 'deposit';
+    }
+    if (value.actions.containsKey('full')) {
+      return 'full';
+    }
+    return null;
+  }
+
+  String _nextStepTitle(EmptyLegPaymentAvailability? value, String? action) {
+    if (value == null) {
+      return 'Estado pendiente de actualización';
+    }
+    if (value.refundedMinor > 0) {
+      return 'Hay una devolución en proceso o registrada';
+    }
+    if (contract?.signatureStatus == 'declined') {
+      return 'El contrato fue rechazado';
+    }
+    if (contract?.signatureStatus == 'sent' ||
+        contract?.signatureStatus == 'in_progress') {
+      return 'Firma en proceso';
+    }
+    if (contract?.signed == true && value.outstandingMinor > 0) {
+      return 'Contrato firmado; falta liquidar';
+    }
+    if (contract?.signed == true && value.outstandingMinor == 0) {
+      return 'Viaje pagado y contrato firmado';
+    }
+    if (contract?.actions.sign == true) {
+      return 'Contrato disponible para firma';
+    }
+    if (value.termsRequiredBeforeDeposit) {
+      return 'Acepta los términos de tu reservación';
+    }
+    if (action == 'deposit' || action == 'full') {
+      return 'Completa el pago autorizado';
+    }
+    if (value.financialStatus == 'partially_paid' ||
+        value.financialStatus == 'processing') {
+      return 'Tu apartado está confirmado';
+    }
+    return contractLoading
+        ? 'Consultando contrato…'
+        : 'Estamos preparando tu viaje';
+  }
+
+  String _nextStepBody(EmptyLegPaymentAvailability? value, String? action) {
+    if (value == null) {
+      return 'Actualiza para consultar el estado confirmado por Laravel. No habilitaremos pagos sin esa respuesta.';
+    }
+    if (value.refundedMinor > 0) {
+      return 'Consulta el historial para ver el estado de la devolución.';
+    }
+    if (contract?.signatureStatus == 'declined') {
+      return 'Consulta el contrato y las opciones disponibles para continuar.';
+    }
+    if (contract?.signatureStatus == 'sent' ||
+        contract?.signatureStatus == 'in_progress') {
+      return 'Laravel confirmará el resultado cuando regreses del proveedor de firma.';
+    }
+    if (contract?.signed == true && value.outstandingMinor > 0) {
+      return 'El saldo y la acción disponible se muestran según la autorización del servidor.';
+    }
+    if (contract?.signed == true && value.outstandingMinor == 0) {
+      return 'Tu expediente ya puede consultarse en documentos.';
+    }
+    if (contract?.actions.sign == true) {
+      return 'Revisa el documento y continúa con la firma segura autorizada.';
+    }
+    if (value.termsRequiredBeforeDeposit) {
+      return 'Revisa las condiciones antes de continuar con el pago.';
+    }
+    if (action == 'deposit' || action == 'full') {
+      return 'El importe de pago está autorizado por Laravel.';
+    }
+    if (value.financialStatus == 'partially_paid' ||
+        value.financialStatus == 'processing') {
+      return 'Tu apartado está confirmado. Estamos preparando la documentación contractual de tu viaje.';
+    }
+    return contract?.reasons.isNotEmpty == true
+        ? contract!.reasons.join(', ')
+        : 'Consulta el contrato para revisar el estado actualizado.';
+  }
+
+  String? _nextStepButton(EmptyLegPaymentAvailability? value, String? action) {
+    if (value == null) {
+      return null;
+    }
+    if (value.refundedMinor > 0) {
+      return 'Consultar mi devolución';
+    }
+    if (contract?.signatureStatus == 'declined') {
+      return 'Consultar mi contrato';
+    }
+    if (contract?.signatureStatus == 'sent' ||
+        contract?.signatureStatus == 'in_progress') {
+      return 'Consultar estado de firma';
+    }
+    if (contract?.signed == true && value.outstandingMinor > 0) {
+      return action == 'balance' ? 'Pagar liquidación' : null;
+    }
+    if (contract?.signed == true && value.outstandingMinor == 0) {
+      return 'Ver documentación del viaje';
+    }
+    if (contract?.actions.sign == true) {
+      return 'Leer y firmar contrato';
+    }
+    if (value.termsRequiredBeforeDeposit) {
+      return 'Revisar y aceptar términos';
+    }
+    if (action == 'deposit') {
+      return 'Pagar apartado';
+    }
+    if (action == 'full') {
+      return 'Pagar total';
+    }
+    if (value.financialStatus == 'partially_paid' ||
+        value.financialStatus == 'processing') {
+      return 'Consultar mi contrato';
+    }
+    if (contract?.actions.viewDocument == true) {
+      return 'Consultar mi contrato';
+    }
+    return null;
+  }
+
+  VoidCallback? _nextStepCallback(
+    EmptyLegPaymentAvailability? value,
+    String? action,
+  ) {
+    if (value == null) {
+      return null;
+    }
+    if (value.refundedMinor > 0) {
+      return onHistory;
+    }
+    if (contract?.signatureStatus == 'declined' ||
+        contract?.actions.sign == true ||
+        contract?.actions.viewDocument == true ||
+        value.financialStatus == 'partially_paid' ||
+        value.financialStatus == 'processing' ||
+        value.termsRequiredBeforeDeposit) {
+      return onContract;
+    }
+    if (contract?.signed == true && value.outstandingMinor > 0) {
+      return action == 'balance' ? onPayments : null;
+    }
+    if (contract?.signed == true && value.outstandingMinor == 0) {
+      return onContract;
+    }
+    if (action == 'deposit' || action == 'full') {
+      return onPayments;
+    }
+    return null;
+  }
+}
+
+class _TripStage extends StatelessWidget {
+  const _TripStage({
+    required this.label,
+    required this.done,
+    required this.current,
+  });
+  final String label;
+  final bool done, current;
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        done
+            ? EmptyLegDesignTokens.confirmation
+            : current
+            ? EmptyLegDesignTokens.accent
+            : EmptyLegDesignTokens.textSecondary;
+    return Column(
+      children: [
+        Icon(
+          done
+              ? Icons.check_circle_rounded
+              : current
+              ? Icons.radio_button_checked_rounded
+              : Icons.lock_outline_rounded,
+          color: color,
+          size: 20,
+        ),
+        const SizedBox(height: 5),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: color,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TripConnector extends StatelessWidget {
+  const _TripConnector();
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 8,
+    child: Divider(color: EmptyLegDesignTokens.textSecondary, thickness: 1),
+  );
+}
+
+class _TripAmount extends StatelessWidget {
+  const _TripAmount({
+    required this.label,
+    required this.amount,
+    required this.currency,
+  });
+  final String label, currency;
+  final int amount;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(
+          fontSize: 10,
+          color: EmptyLegDesignTokens.textSecondary,
+        ),
+      ),
+      Text(
+        emptyLegPaymentAmount(amount, currency),
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+      ),
+    ],
   );
 }
 

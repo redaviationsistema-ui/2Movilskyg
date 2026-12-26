@@ -75,6 +75,7 @@ class EmptyLegContractState {
     required this.signatureStatus,
     required this.actions,
     required this.reasons,
+    this.signingReasons = const [],
     required this.contractId,
     required this.documentAvailable,
     required this.signedDocumentAvailable,
@@ -92,6 +93,7 @@ class EmptyLegContractState {
   final String signatureStatus;
   final EmptyLegContractActions actions;
   final List<String> reasons;
+  final List<String> signingReasons;
   final int? contractId;
   final bool documentAvailable;
   final bool signedDocumentAvailable;
@@ -129,6 +131,11 @@ class EmptyLegContractState {
       reasons: List.unmodifiable(
         reasons is List
             ? reasons.whereType<String>().toList()
+            : const <String>[],
+      ),
+      signingReasons: List.unmodifiable(
+        payload['signing_reasons'] is List
+            ? (payload['signing_reasons'] as List).whereType<String>().toList()
             : const <String>[],
       ),
       contractId: _intOrNull(payload['contract_id']),

@@ -28,6 +28,10 @@ class EmptyLegContractProvider extends ChangeNotifier {
   bool downloading = false;
   String? error;
   String? message;
+  Map<String, dynamic>? cancellation;
+  bool cancellationLoading = false;
+  bool cancellationRequesting = false;
+  String? _cancellationKey;
 
   void attachAuth(AuthProvider auth) {
     if (identical(_auth, auth)) return;
@@ -49,6 +53,8 @@ class EmptyLegContractProvider extends ChangeNotifier {
     _epoch++;
     _bookingId = null;
     state = null;
+    cancellation = null;
+    _cancellationKey = null;
     error = message = null;
     _generationKey = null;
     _generationKeyBookingId = null;
@@ -61,6 +67,8 @@ class EmptyLegContractProvider extends ChangeNotifier {
     _epoch++;
     _bookingId = null;
     state = null;
+    cancellation = null;
+    _cancellationKey = null;
     error = message = null;
     _generationKey = null;
     _generationKeyBookingId = null;
@@ -94,6 +102,7 @@ class EmptyLegContractProvider extends ChangeNotifier {
       if (!_isCurrent(epoch, account)) return;
       state = result;
       error = null;
+      await _loadCancellation(bookingId, account, epoch);
     } catch (failure) {
       if (!_isCurrent(epoch, account)) return;
       error =
@@ -103,6 +112,64 @@ class EmptyLegContractProvider extends ChangeNotifier {
     } finally {
       if (_isCurrent(epoch, account)) {
         loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _loadCancellation(
+    int bookingId,
+    String account,
+    int epoch,
+  ) async {
+    cancellationLoading = true;
+    notifyListeners();
+    try {
+      final result = await _service.cancellation(bookingId);
+      if (_isCurrent(epoch, account)) cancellation = result;
+    } catch (_) {
+      if (_isCurrent(epoch, account)) cancellation = null;
+    } finally {
+      if (_isCurrent(epoch, account)) {
+        cancellationLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> requestCancellation(int bookingId, String reason) async {
+    final account = _account;
+    if (_disposed ||
+        account == null ||
+        state?.bookingId != bookingId ||
+        state?.signatureStatus != 'declined' ||
+        cancellationRequesting) {
+      return;
+    }
+    _cancellationKey ??= const Uuid().v4();
+    final epoch = _epoch;
+    cancellationRequesting = true;
+    error = null;
+    notifyListeners();
+    try {
+      cancellation = await _service.requestCancellation(
+        bookingId,
+        reason: reason,
+        idempotencyKey: _cancellationKey!,
+      );
+      if (!_isCurrent(epoch, account)) return;
+      _cancellationKey = null;
+      message =
+          'La solicitud quedó registrada. Laravel confirmará cualquier devolución.';
+    } catch (failure) {
+      if (!_isCurrent(epoch, account)) return;
+      error =
+          failure is ApiException
+              ? failure.message
+              : 'No se pudo confirmar la solicitud. Verifica el estado antes de reintentar.';
+    } finally {
+      if (_isCurrent(epoch, account)) {
+        cancellationRequesting = false;
         notifyListeners();
       }
     }
@@ -183,6 +250,41 @@ class EmptyLegContractProvider extends ChangeNotifier {
       throw StateError('Laravel no autorizó la descarga de este documento.');
     }
     return _service.document(bookingId, signed: signed);
+  }
+
+  Future<EmptyLegSignatureStart> startSignature(int bookingId) async {
+    final current = state;
+    if (_disposed ||
+        _account == null ||
+        current?.bookingId != bookingId ||
+        current?.actions.sign != true ||
+        !current!.documentAvailable ||
+        current.snapshotIntegrity != true) {
+      throw StateError('Laravel no autorizó el inicio de la firma.');
+    }
+    return _service.startSignature(bookingId);
+  }
+
+  Future<Map<String, dynamic>> currentTerms(int bookingId) async {
+    if (_disposed || _account == null || bookingId < 1) {
+      throw StateError('Inicia sesión para consultar los términos.');
+    }
+    return _service.currentTerms(bookingId);
+  }
+
+  Future<void> acceptTerms(
+    int bookingId, {
+    required String version,
+    required String contentSha256,
+  }) async {
+    if (_disposed || _account == null || bookingId < 1) {
+      throw StateError('Inicia sesión para aceptar los términos.');
+    }
+    await _service.acceptTerms(
+      bookingId,
+      version: version,
+      contentSha256: contentSha256,
+    );
   }
 
   @override

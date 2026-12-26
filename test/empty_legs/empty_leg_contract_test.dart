@@ -10,6 +10,30 @@ import 'package:red_sky/services/servicio_contratos_empty_legs.dart';
 void main() {
   group('EmptyLegContractState', () {
     test(
+      'keeps signing readiness separate from contract generation blockers',
+      () {
+        final state = EmptyLegContractState.fromResponse({
+          'contract_state': {
+            'booking_id': 18,
+            'status': 'document_available',
+            'template': {'status': 'active', 'version': 'v1'},
+            'eligible': true,
+            'actions': {'view_document': true, 'sign': false},
+            'reasons': <String>[],
+            'signing_reasons': ['docusign_test_unavailable'],
+            'document_available': true,
+            'signed_document_available': false,
+          },
+        });
+
+        expect(state.eligible, isTrue);
+        expect(state.reasons, isEmpty);
+        expect(state.signingReasons, ['docusign_test_unavailable']);
+        expect(state.actions.sign, isFalse);
+      },
+    );
+
+    test(
       'parses nullable fields and empty or object actions conservatively',
       () {
         final state = EmptyLegContractState.fromResponse({
@@ -106,6 +130,84 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'keeps the client blocked until a representative-first DocuSign signer completes',
+    () async {
+      final api = ApiClient.forTesting(
+        baseUrl: 'https://local.test/api/v1',
+        httpClient: MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'signature': {
+                'waiting_for_representative': true,
+                'signing_url': null,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      )..setToken('synthetic-token');
+
+      final result = await EmptyLegContractService(
+        api: api,
+      ).startSignature(216);
+
+      expect(result.waitingForRepresentative, isTrue);
+      expect(result.uri, isNull);
+    },
+  );
+
+  test(
+    'requests a rejected-contract cancellation through Laravel idempotently',
+    () async {
+      final requests = <http.Request>[];
+      final api = ApiClient.forTesting(
+        baseUrl: 'https://local.test/api/v1',
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            jsonEncode({
+              'cancellation': {
+                'status': 'pending_policy',
+                'financial_scope': 'test',
+                'proposed_refund_minor': null,
+                'refund_status': null,
+              },
+            }),
+            request.method == 'POST' ? 201 : 200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      )..setToken('synthetic-token');
+      final service = EmptyLegContractService(api: api);
+
+      expect(await service.cancellation(216), {
+        'status': 'pending_policy',
+        'financial_scope': 'test',
+        'proposed_refund_minor': null,
+        'refund_status': null,
+      });
+      final cancellation = await service.requestCancellation(
+        216,
+        reason: 'El cliente rechaza los términos del contrato',
+        idempotencyKey: 'stable-cancellation-key',
+      );
+      expect(cancellation['refund_status'], isNull);
+      expect(requests.map((request) => request.url.path), [
+        '/api/v1/client/empty-leg-bookings/216/cancellation',
+        '/api/v1/client/empty-leg-bookings/216/cancellation-requests',
+      ]);
+      expect(
+        requests.last.headers['idempotency-key'],
+        'stable-cancellation-key',
+      );
+      expect(jsonDecode(requests.last.body), {
+        'reason': 'El cliente rechaza los términos del contrato',
+      });
+    },
+  );
 }
 
 Map<String, dynamic> _contractState() => {
