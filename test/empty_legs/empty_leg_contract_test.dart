@@ -4,10 +4,80 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:red_sky/core/cliente_api.dart';
+import 'package:red_sky/core/empty_leg_contract_payment_gate.dart';
 import 'package:red_sky/models/empty_legs/empty_leg_contract.dart';
+import 'package:red_sky/models/empty_legs/empty_leg_payment.dart';
 import 'package:red_sky/services/servicio_contratos_empty_legs.dart';
 
 void main() {
+  test(
+    'shows balance only after verified signature and fresh Laravel action',
+    () {
+      EmptyLegPaymentAvailability availability(int bookingId, Map actions) =>
+          EmptyLegPaymentAvailability.fromJson({
+            'booking_id': bookingId,
+            'payment_mode': 'test',
+            'payments_enabled': true,
+            'payments_available': actions.isNotEmpty,
+            'currency': 'USD',
+            'actions': actions,
+          });
+
+      final balance = availability(216, {
+        'balance': {'allowed': true, 'amount_minor': 850000},
+      });
+      expect(
+        emptyLegContractAllowsSettlement(
+          contractSigned: true,
+          availabilityFresh: true,
+          bookingId: 216,
+          availability: balance,
+        ),
+        isTrue,
+      );
+      expect(
+        emptyLegContractAllowsSettlement(
+          contractSigned: false,
+          availabilityFresh: true,
+          bookingId: 216,
+          availability: balance,
+        ),
+        isFalse,
+      );
+      expect(
+        emptyLegContractAllowsSettlement(
+          contractSigned: true,
+          availabilityFresh: false,
+          bookingId: 216,
+          availability: balance,
+        ),
+        isFalse,
+      );
+      expect(
+        emptyLegContractAllowsSettlement(
+          contractSigned: true,
+          availabilityFresh: true,
+          bookingId: 216,
+          availability: availability(216, {
+            'deposit': {'allowed': true, 'amount_minor': 850000},
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        emptyLegContractAllowsSettlement(
+          contractSigned: true,
+          availabilityFresh: true,
+          bookingId: 216,
+          availability: availability(217, {
+            'balance': {'allowed': true, 'amount_minor': 850000},
+          }),
+        ),
+        isFalse,
+      );
+    },
+  );
+
   group('EmptyLegContractState', () {
     test(
       'keeps signing readiness separate from contract generation blockers',
@@ -88,6 +158,50 @@ void main() {
       expect(state.actions.viewDocument, isTrue);
       expect(state.actions.downloadSignedDocument, isTrue);
       expect(state.actions.sign, isFalse);
+    });
+
+    test('reads persisted signer order and completed DocuSign signature', () {
+      final pending = EmptyLegContractState.fromResponse({
+        'contract_state': {
+          'booking_id': 22,
+          'status': 'document_available',
+          'signature_status': 'sent',
+          'signature_signers': [
+            {'role': 'representative', 'status': 'sent'},
+            {'role': 'client', 'status': 'sent'},
+          ],
+          'template': {'status': 'active', 'version': 'v2'},
+          'actions': {'view_document': true, 'sign': false},
+          'reasons': [],
+          'document_available': true,
+          'signed_document_available': false,
+        },
+      });
+
+      expect(pending.representativePending, isTrue);
+      expect(pending.clientPending, isTrue);
+      expect(pending.signed, isFalse);
+
+      final signed = EmptyLegContractState.fromResponse({
+        'contract_state': {
+          'booking_id': 22,
+          'status': 'signed',
+          'signature_status': 'completed',
+          'signature_signers': [
+            {'role': 'representative', 'status': 'completed'},
+            {'role': 'client', 'status': 'completed'},
+          ],
+          'template': {'status': 'active', 'version': 'v2'},
+          'actions': {'download_signed_document': true},
+          'reasons': [],
+          'document_available': true,
+          'signed_document_available': true,
+        },
+      });
+
+      expect(signed.representativePending, isFalse);
+      expect(signed.clientPending, isFalse);
+      expect(signed.signed, isTrue);
     });
   });
 

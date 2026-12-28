@@ -64,6 +64,23 @@ class EmptyLegContractActions {
   }
 }
 
+class EmptyLegContractSignerState {
+  const EmptyLegContractSignerState({required this.role, required this.status});
+
+  final String role;
+  final String status;
+
+  bool get completed => status.toLowerCase() == 'completed';
+
+  factory EmptyLegContractSignerState.fromJson(Object? value) {
+    final json = _map(value);
+    return EmptyLegContractSignerState(
+      role: _text(json['role']).toLowerCase(),
+      status: _text(json['status'], fallback: 'unknown').toLowerCase(),
+    );
+  }
+}
+
 class EmptyLegContractState {
   const EmptyLegContractState({
     required this.bookingId,
@@ -82,6 +99,7 @@ class EmptyLegContractState {
     required this.snapshotIntegrity,
     required this.generatedAt,
     required this.signedAt,
+    this.signers = const [],
   });
 
   final int bookingId;
@@ -100,9 +118,38 @@ class EmptyLegContractState {
   final bool? snapshotIntegrity;
   final DateTime? generatedAt;
   final DateTime? signedAt;
+  final List<EmptyLegContractSignerState> signers;
 
   bool get templatePending => reasons.contains('approved_template_unavailable');
-  bool get signed => status == 'signed' || signatureStatus == 'signed';
+  bool get signed =>
+      status == 'signed' ||
+      const {'signed', 'completed'}.contains(signatureStatus) ||
+      signedDocumentAvailable;
+
+  EmptyLegContractSignerState? signer(String role) {
+    for (final signer in signers) {
+      if (signer.role == role) return signer;
+    }
+    return null;
+  }
+
+  bool get representativePending => switch (signer('representative')) {
+    final representative? =>
+      !representative.completed &&
+          !const {
+            'declined',
+            'voided',
+            'expired',
+          }.contains(representative.status),
+    _ => false,
+  };
+
+  bool get clientPending => switch (signer('client')) {
+    final client? =>
+      !client.completed &&
+          !const {'declined', 'voided', 'expired'}.contains(client.status),
+    _ => false,
+  };
 
   factory EmptyLegContractState.fromResponse(Map<String, dynamic> response) {
     final payload = _map(response['contract_state']);
@@ -147,6 +194,14 @@ class EmptyLegContractState {
               : null,
       generatedAt: DateTime.tryParse(_text(payload['generated_at'])),
       signedAt: DateTime.tryParse(_text(payload['signed_at'])),
+      signers: List.unmodifiable(
+        payload['signature_signers'] is List
+            ? (payload['signature_signers'] as List)
+                .whereType<Map>()
+                .map(EmptyLegContractSignerState.fromJson)
+                .toList()
+            : const <EmptyLegContractSignerState>[],
+      ),
     );
   }
 }

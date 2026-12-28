@@ -9,11 +9,13 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/app_theme.dart';
+import '../../../core/empty_leg_contract_payment_gate.dart';
 import '../../../models/empty_legs/empty_leg_booking.dart';
 import '../../../models/empty_legs/empty_leg_contract.dart';
 import '../../../providers/proveedor_contratos_empty_legs.dart';
 import '../../../providers/proveedor_pagos_empty_legs.dart';
 import '../tema_cliente.dart';
+import 'empty_leg_format.dart';
 import 'empty_leg_components.dart';
 import 'pantalla_pago_empty_leg.dart';
 
@@ -47,9 +49,7 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_valid) {
-        unawaited(
-          context.read<EmptyLegContractProvider>().refresh(widget.bookingId),
-        );
+        unawaited(_refreshContractAndPayments());
       }
     });
   }
@@ -57,10 +57,16 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _valid) {
-      unawaited(
-        context.read<EmptyLegContractProvider>().refresh(widget.bookingId),
-      );
+      unawaited(_refreshContractAndPayments());
     }
+  }
+
+  Future<void> _refreshContractAndPayments() async {
+    if (!_valid) return;
+    await Future.wait([
+      context.read<EmptyLegContractProvider>().refresh(widget.bookingId),
+      context.read<EmptyLegPaymentProvider>().refresh(widget.bookingId),
+    ]);
   }
 
   @override
@@ -197,8 +203,21 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
         ) ==
         widget.account;
     final provider = context.watch<EmptyLegContractProvider>();
+    final payments = context.watch<EmptyLegPaymentProvider>();
     final state =
         provider.state?.bookingId == widget.bookingId ? provider.state : null;
+    final paymentAvailability =
+        payments.availabilityFresh &&
+                payments.availability?.bookingId == widget.bookingId
+            ? payments.availability
+            : null;
+    final authorizedBalance = paymentAvailability?.actions['balance'];
+    final canSettle = emptyLegContractAllowsSettlement(
+      contractSigned: state?.signed == true,
+      availabilityFresh: payments.availabilityFresh,
+      bookingId: widget.bookingId,
+      availability: payments.availability,
+    );
     return Theme(
       data: AppTheme.darkTheme.copyWith(
         scaffoldBackgroundColor: ClientThemeColors.bg,
@@ -213,7 +232,7 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
               onPressed:
                   !valid || provider.loading || provider.generating
                       ? null
-                      : () => provider.refresh(widget.bookingId),
+                      : _refreshContractAndPayments,
               icon: const Icon(Icons.refresh_rounded),
             ),
           ],
@@ -229,7 +248,7 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
                   : SafeArea(
                     top: false,
                     child: RefreshIndicator(
-                      onRefresh: () => provider.refresh(widget.bookingId),
+                      onRefresh: _refreshContractAndPayments,
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                         children: [
@@ -240,12 +259,16 @@ class _EmptyLegContractScreenState extends State<EmptyLegContractScreen>
                           _ContractFlightSummary(booking: widget.booking),
                           _ContractStateCard(
                             state: state,
+                            canSettle: canSettle,
+                            settlementAmountMinor:
+                                authorizedBalance?.amountMinor,
+                            settlementCurrency: paymentAvailability?.currency,
                             loading: provider.loading,
                             generating: provider.generating,
                             downloading: _downloading,
                             error: provider.error,
                             message: provider.message,
-                            onRefresh: () => provider.refresh(widget.bookingId),
+                            onRefresh: _refreshContractAndPayments,
                             onGenerate:
                                 () => provider.generate(widget.bookingId),
                             onPayment: _openPayment,
@@ -388,6 +411,9 @@ class _ContractFlightSummary extends StatelessWidget {
 class _ContractStateCard extends StatelessWidget {
   const _ContractStateCard({
     required this.state,
+    required this.canSettle,
+    required this.settlementAmountMinor,
+    required this.settlementCurrency,
     required this.loading,
     required this.generating,
     required this.downloading,
@@ -402,6 +428,9 @@ class _ContractStateCard extends StatelessWidget {
   });
 
   final EmptyLegContractState? state;
+  final bool canSettle;
+  final int? settlementAmountMinor;
+  final String? settlementCurrency;
   final bool loading, generating, downloading;
   final String? error, message;
   final VoidCallback onRefresh, onGenerate, onPayment, onView, onViewSigned;
@@ -410,10 +439,6 @@ class _ContractStateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = state;
-    final pendingSettlement =
-        value?.status == 'pending_deposit' ||
-        value?.status == 'pending_settlement' ||
-        value?.reasons.contains('deposit_not_confirmed') == true;
     final templatePending = value?.templatePending == true;
     final text =
         value == null
@@ -422,12 +447,14 @@ class _ContractStateCard extends StatelessWidget {
             ? 'Tu documentación está completa.'
             : templatePending
             ? 'Tu anticipo está confirmado. Estamos preparando la documentación contractual de tu viaje.'
-            : pendingSettlement
-            ? 'Completa el anticipo para continuar con la documentación contractual.'
+            : value.generationStatus == 'pending' ||
+                value.generationStatus == 'generating'
+            ? 'Tu contrato está en preparación.'
             : switch (value.status) {
               'available_to_generate' =>
                 'La documentación está lista para prepararse.',
-              'generating' => 'Tu documento está en preparación.',
+              'generating' ||
+              'generation_pending' => 'Tu contrato está en preparación.',
               'document_available' =>
                 'Tu contrato está disponible para consulta.',
               'pending_requirements' =>
@@ -439,6 +466,14 @@ class _ContractStateCard extends StatelessWidget {
               _ =>
                 'Estamos consultando el estado de la documentación de tu viaje.',
             };
+    final signerStatus =
+        value?.representativePending == true
+            ? 'Pendiente de firma del representante.'
+            : value?.clientPending == true
+            ? 'Pendiente de firma del cliente.'
+            : value?.signed == true
+            ? 'Contrato firmado y verificado por Laravel.'
+            : null;
     return _ContractPanel(
       title: 'Documentación contractual',
       child: Column(
@@ -478,6 +513,13 @@ class _ContractStateCard extends StatelessWidget {
           ],
           if (value?.generatedAt case final DateTime generated)
             _ContractDate(label: 'Generado', date: generated),
+          if (signerStatus != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              signerStatus,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ],
           if (value?.signedAt case final DateTime signed)
             _ContractDate(label: 'Firmado', date: signed),
           if (value?.snapshotIntegrity == false)
@@ -504,11 +546,15 @@ class _ContractStateCard extends StatelessWidget {
             Text(message!, style: const TextStyle(color: Color(0xFF8BD8A8))),
           ],
           const SizedBox(height: 12),
-          if (pendingSettlement)
+          if (canSettle)
             FilledButton.tonalIcon(
               onPressed: onPayment,
               icon: const Icon(Icons.payments_outlined),
-              label: const Text('Completar pago'),
+              label: Text(
+                settlementAmountMinor != null && settlementCurrency != null
+                    ? 'Pagar liquidación · ${emptyLegMoney(settlementAmountMinor, settlementCurrency)}'
+                    : 'Pagar liquidación (50%)',
+              ),
             ),
           if (value?.actions.generate == true)
             FilledButton.icon(
@@ -538,16 +584,16 @@ class _ContractStateCard extends StatelessWidget {
               onPressed: downloading ? null : onViewSigned,
               icon: const Icon(Icons.download_rounded),
               label: Text(
-                downloading ? 'Abriendo…' : 'Consultar documento firmado',
+                downloading ? 'Abriendo…' : 'Descargar contrato firmado',
               ),
             ),
           if (value?.actions.sign == true)
             FilledButton.icon(
               onPressed: onSign,
               icon: const Icon(Icons.draw_outlined),
-              label: const Text('Firmar contrato'),
+              label: const Text('Firmar mediante DocuSign'),
             ),
-          if (!pendingSettlement &&
+          if (!canSettle &&
               value?.actions.generate != true &&
               value?.actions.viewDocument != true &&
               value?.actions.downloadSignedDocument != true)
