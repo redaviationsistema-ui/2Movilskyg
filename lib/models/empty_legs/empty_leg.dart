@@ -8,7 +8,12 @@ class EmptyLeg {
     this.destination,
     this.departure,
     this.arrival,
+    this.departureLocal,
+    this.arrivalLocal,
+    this.originTimezone,
+    this.destinationTimezone,
     this.publication,
+    this.operatorName,
   });
 
   final int id;
@@ -17,7 +22,10 @@ class EmptyLeg {
   final EmptyLegAirport? destination;
   final DateTime? departure;
   final DateTime? arrival;
+  final String? departureLocal, arrivalLocal;
+  final String? originTimezone, destinationTimezone;
   final EmptyLegPublication? publication;
+  final String? operatorName;
 
   static EmptyLeg? fromJson(Object? value) {
     if (value is! _Json) return null;
@@ -30,7 +38,15 @@ class EmptyLeg {
       destination: EmptyLegAirport.fromJson(value['destination_airport']),
       departure: _instant(value['departure_at']),
       arrival: _instant(value['arrival_at']),
+      departureLocal: _text(value['departure_local']),
+      arrivalLocal: _text(value['arrival_local']),
+      originTimezone: _text(value['origin_timezone']),
+      destinationTimezone: _text(value['destination_timezone']),
       publication: EmptyLegPublication.fromJson(value['publication']),
+      operatorName:
+          value['provider'] is _Json
+              ? _text((value['provider'] as _Json)['name'])
+              : null,
     );
   }
 
@@ -44,9 +60,15 @@ class EmptyLeg {
 }
 
 class EmptyLegAircraft {
-  const EmptyLegAircraft({this.id, this.model, this.category, this.capacity});
+  const EmptyLegAircraft({
+    this.id,
+    this.model,
+    this.registration,
+    this.category,
+    this.capacity,
+  });
   final int? id;
-  final String? model;
+  final String? model, registration;
   final String? category;
   final int? capacity;
 
@@ -55,6 +77,7 @@ class EmptyLegAircraft {
     return EmptyLegAircraft(
       id: _integer(value['id']),
       model: _text(value['model']),
+      registration: _text(value['registration']),
       category: _text(value['category']),
       capacity: _integer(value['capacity']),
     );

@@ -79,6 +79,23 @@ void main() {
   );
 
   group('EmptyLegContractState', () {
+    test('reads automatic generation mode from Laravel independently of signature actions', () {
+      final state = EmptyLegContractState.fromResponse({
+        'contract_state': {
+          'booking_id': 23,
+          'status': 'available_to_generate',
+          'template': {'status': 'active', 'version': 'template-returned-by-laravel'},
+          'eligible': true,
+          'automatic_generation': true,
+          'actions': {'generate': true, 'sign': false},
+          'reasons': <String>[],
+        },
+      });
+
+      expect(state.automaticGeneration, isTrue);
+      expect(state.actions.sign, isFalse);
+    });
+
     test(
       'keeps signing readiness separate from contract generation blockers',
       () {

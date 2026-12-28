@@ -195,7 +195,7 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Después de confirmar el apartado, deberás revisar y firmar el contrato de esta reservación. Laravel habilita la liquidación solo después de verificar la firma.',
+                                'Después de confirmar el apartado, Laravel preparará la documentación de tu reservación. Podrás revisarla y firmarla cuando esté disponible; la liquidación se habilitará después de verificar la firma.',
                               ),
                               const SizedBox(height: 8),
                               TextButton.icon(
@@ -316,14 +316,20 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
     if (_autoContractNavigationStarted || !_valid) return;
     final contracts = context.read<EmptyLegContractProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    await contracts.refresh(widget.bookingId);
+    var authorized = false;
+    for (var attempt = 0; attempt < 10 && _valid && !authorized; attempt++) {
+      await contracts.refresh(widget.bookingId);
+      final contract = contracts.state;
+      authorized = (contract?.actions.generate == true &&
+              contract?.automaticGeneration != true) ||
+          contract?.actions.viewDocument == true ||
+          contract?.actions.sign == true ||
+          contract?.signed == true;
+      if (!authorized && attempt < 9) {
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+      }
+    }
     if (!_valid) return;
-    final contract = contracts.state;
-    final authorized =
-        contract?.actions.generate == true ||
-        contract?.actions.viewDocument == true ||
-        contract?.actions.sign == true ||
-        contract?.signed == true;
     if (!authorized) return;
     _autoContractNavigationStarted = true;
     messenger.showSnackBar(
@@ -460,6 +466,8 @@ class _EmptyLegPaymentScreenState extends State<EmptyLegPaymentScreen>
                                       widget.bookingId &&
                                   contractState?.signed == true &&
                                   contractState?.signedAt != null,
+                              depositPercent:
+                                  bookingSnapshot?.amounts.depositPercent,
                             ),
                             _EconomicCard(
                               availability: availability,
@@ -565,10 +573,12 @@ class _JourneyProgress extends StatelessWidget {
   const _JourneyProgress({
     required this.financialStatus,
     required this.contractComplete,
+    required this.depositPercent,
   });
 
   final String financialStatus;
   final bool contractComplete;
+  final int? depositPercent;
 
   @override
   Widget build(BuildContext context) {
@@ -576,7 +586,11 @@ class _JourneyProgress extends StatelessWidget {
       financialStatus: financialStatus,
       contractComplete: contractComplete,
     );
-    const labels = ['Apartado (50%)', 'Contrato', 'Liquidación (50%)'];
+    final labels = [
+      depositPercent == null ? 'Anticipo' : 'Anticipo ($depositPercent%)',
+      'Contrato',
+      'Saldo pendiente',
+    ];
     const icons = [
       Icons.airplane_ticket_outlined,
       Icons.description_outlined,
@@ -1408,7 +1422,10 @@ String _emptyLegContractReason(List<String> reasons) {
     return 'La plantilla contractual aprobada aún no está disponible.';
   }
   if (reasons.contains('test_booking_contracts_disabled')) {
-    return 'La generación de contratos está deshabilitada para esta reservación de prueba.';
+    return 'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.';
+  }
+  if (reasons.contains('demo_database_identity_unverified')) {
+    return 'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.';
   }
   if (reasons.contains('test_signature_disabled')) {
     return 'La firma no está habilitada para esta reservación de prueba.';

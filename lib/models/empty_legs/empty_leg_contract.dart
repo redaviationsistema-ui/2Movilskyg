@@ -88,6 +88,7 @@ class EmptyLegContractState {
     required this.status,
     required this.template,
     required this.eligible,
+    this.automaticGeneration = false,
     required this.generationStatus,
     required this.signatureStatus,
     required this.actions,
@@ -100,6 +101,9 @@ class EmptyLegContractState {
     required this.generatedAt,
     required this.signedAt,
     this.signers = const [],
+    this.documentSnapshot,
+    this.synthetic = false,
+    this.commerciallyValid = true,
   });
 
   final int bookingId;
@@ -107,6 +111,7 @@ class EmptyLegContractState {
   final String status;
   final EmptyLegContractTemplateState template;
   final bool eligible;
+  final bool automaticGeneration;
   final String generationStatus;
   final String signatureStatus;
   final EmptyLegContractActions actions;
@@ -119,6 +124,8 @@ class EmptyLegContractState {
   final DateTime? generatedAt;
   final DateTime? signedAt;
   final List<EmptyLegContractSignerState> signers;
+  final Map<String, dynamic>? documentSnapshot;
+  final bool synthetic, commerciallyValid;
 
   bool get templatePending => reasons.contains('approved_template_unavailable');
   bool get signed =>
@@ -166,6 +173,7 @@ class EmptyLegContractState {
       status: _text(payload['status'], fallback: 'unknown'),
       template: EmptyLegContractTemplateState.fromJson(payload['template']),
       eligible: payload['eligible'] == true,
+      automaticGeneration: payload['automatic_generation'] == true,
       generationStatus: _text(
         payload['generation_status'],
         fallback: 'not_started',
@@ -202,6 +210,12 @@ class EmptyLegContractState {
                 .toList()
             : const <EmptyLegContractSignerState>[],
       ),
+      documentSnapshot:
+          payload['document_snapshot'] is Map
+              ? Map<String, dynamic>.from(payload['document_snapshot'] as Map)
+              : null,
+      synthetic: payload['synthetic'] == true,
+      commerciallyValid: payload['commercially_valid'] != false,
     );
   }
 }

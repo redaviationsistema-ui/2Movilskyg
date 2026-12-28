@@ -207,8 +207,12 @@ class EmptyLegContractProvider extends ChangeNotifier {
               : 'La solicitud fue recibida. Consulta el estado en un momento.';
     } catch (failure) {
       if (!_isCurrent(epoch, account)) return;
+      final responseHasContractState =
+          failure is ApiException && failure.payload?['contract_state'] is Map;
       error =
-          failure is ApiException
+          responseHasContractState
+              ? null
+              : failure is ApiException
               ? failure.message
               : 'No se pudo conectar. Tu reservación y tus pagos no fueron modificados.';
       if (failure is ApiException && failure.statusCode != null) {
