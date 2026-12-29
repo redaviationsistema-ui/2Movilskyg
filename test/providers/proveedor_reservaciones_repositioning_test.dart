@@ -342,6 +342,14 @@ void main() {
           capturedPreviewPayload!['return_datetime'],
           '2026-08-06T09:00:00',
         );
+        final legs = capturedPreviewPayload!['legs'] as List;
+        expect(legs, hasLength(2));
+        expect((legs[0] as Map)['origin'], 'MMTO');
+        expect((legs[0] as Map)['destination'], 'MMGM');
+        expect((legs[1] as Map)['origin'], 'MMGM');
+        expect((legs[1] as Map)['destination'], 'MMTO');
+        expect((legs[1] as Map)['departure_datetime'], '2026-08-06T09:00:00');
+        expect(capturedPreviewPayload!['passengers'], 8);
       },
     );
 

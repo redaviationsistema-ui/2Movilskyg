@@ -665,14 +665,6 @@ class _ReservationScreenState extends State<ReservationScreen> {
     return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
 
-  DateTime _departureDateTime(ReservationProvider reservation) =>
-      _mergeDateAndTime(
-        reservation.routes.first.startDate ??
-            reservation.startDate ??
-            DateTime.now(),
-        _departureTime,
-      );
-
   DateTime _dateOnly(DateTime value) =>
       DateTime(value.year, value.month, value.day);
 

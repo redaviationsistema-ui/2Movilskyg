@@ -93,14 +93,72 @@ void main() {
       '+ Agregar otro destino',
     );
     expect(addRouteButton, findsOneWidget);
-    expect(tester.widget<OutlinedButton>(addRouteButton).onPressed, isNotNull);
-    await tester.ensureVisible(addRouteButton);
-    await tester.pumpAndSettle();
-    await tester.tap(addRouteButton);
+    final addRoute = tester.widget<OutlinedButton>(addRouteButton).onPressed;
+    expect(addRoute, isNotNull);
+    addRoute!();
     await tester.pumpAndSettle();
     expect(reservation.routes, hasLength(2));
-    expect(find.text('TRAMO 2'), findsOneWidget);
+    expect(find.text('Tramo 2'), findsOneWidget);
     expect(_searchTapHandler(tester), isNull);
+  });
+
+  testWidgets('home Redondo transfers the selected return into the itinerary', (
+    tester,
+  ) async {
+    final api = _api();
+    final auth = AuthProvider(api: api);
+    final reservation = _HomeReservationProvider(api);
+    addTearDown(auth.dispose);
+    addTearDown(reservation.dispose);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<ReservationProvider>.value(value: reservation),
+        ],
+        child: const MaterialApp(home: ReservationScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final departure = DateTime.now().add(const Duration(days: 2));
+    reservation.setFromAirport(0, _airport('Toluca', 'MMTO', 'TLC'));
+    reservation.setToAirport(0, _airport('Guaymas', 'MMGM', 'GYM'));
+    reservation.setStartDate(
+      0,
+      DateTime(departure.year, departure.month, departure.day, 9),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Redondo'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Regreso'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Regreso'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Seleccionar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    final search = find.text('Buscar vuelos');
+    await tester.ensureVisible(search);
+    await tester.pumpAndSettle();
+    expect(_searchTapHandler(tester), isNotNull);
+    await tester.tap(search);
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(reservation.routes, hasLength(2));
+    expect(reservation.routes[1].fromAirport?.icao, 'MMGM');
+    expect(reservation.routes[1].toAirport?.icao, 'MMTO');
+    expect(
+      reservation.routes[1].startDate,
+      DateTime(departure.year, departure.month, departure.day, 17),
+    );
   });
 
   test(

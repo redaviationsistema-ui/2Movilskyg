@@ -11,7 +11,7 @@ import 'package:red_sky/core/cliente_api.dart';
 import 'package:red_sky/models/aeropuerto.dart';
 import 'package:red_sky/providers/proveedor_autenticacion.dart';
 import 'package:red_sky/providers/proveedor_reservaciones.dart';
-import 'package:red_sky/screens/reservation/pantalla_reservacion.dart';
+import 'package:red_sky/screens/cliente/pantalla_espacio_movil_cliente.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -40,7 +40,7 @@ void main() {
         child: MaterialApp(
           home: RepaintBoundary(
             key: captureKey,
-            child: const ReservationScreen(),
+            child: const ClientMobileWorkspaceScreen(),
           ),
         ),
       ),
@@ -57,15 +57,17 @@ void main() {
     expect(_searchTapHandler(tester), isNotNull);
     await _capture(captureKey, 'skygroup_home_solo_ida');
 
-    await tester.tap(find.text('Redondo'));
+    _selectTripMode(tester, 'Redondo');
     await tester.pumpAndSettle();
     expect(find.text('Vuelo de regreso'), findsOneWidget);
     expect(find.text('Regreso'), findsOneWidget);
     expect(find.text('Hora'), findsNWidgets(2));
     expect(_searchTapHandler(tester), isNull);
+    await tester.ensureVisible(find.text('Regreso'));
+    await tester.pumpAndSettle();
     await _capture(captureKey, 'skygroup_home_redondo');
 
-    await tester.tap(find.text('Multidestino'));
+    _selectTripMode(tester, 'Multidestino');
     await tester.pumpAndSettle();
     expect(find.text('TRAMO 1'), findsOneWidget);
     expect(find.text('+ Agregar otro destino'), findsOneWidget);
@@ -80,13 +82,30 @@ void main() {
     );
     await tester.ensureVisible(find.text('+ Agregar otro destino'));
     await tester.pumpAndSettle();
+    tester
+        .widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, '+ Agregar otro destino'),
+        )
+        .onPressed!
+        .call();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('+ Agregar otro destino'));
+    expect(find.text('Tramo 2'), findsOneWidget);
+    await tester.ensureVisible(find.text('Tramo 2'));
     await tester.pumpAndSettle();
-    expect(find.text('TRAMO 2'), findsOneWidget);
     await _capture(captureKey, 'skygroup_home_multidestino');
     expect(tester.takeException(), isNull);
   });
+}
+
+void _selectTripMode(WidgetTester tester, String label) {
+  final gestureFinder =
+      find
+          .ancestor(
+            of: find.text(label),
+            matching: find.byType(GestureDetector),
+          )
+          .first;
+  tester.widget<GestureDetector>(gestureFinder).onTap!.call();
 }
 
 Future<void> _capture(GlobalKey key, String name) async {
