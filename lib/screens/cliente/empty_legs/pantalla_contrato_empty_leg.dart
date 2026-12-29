@@ -708,13 +708,6 @@ class _ContractSnapshotSummary extends StatelessWidget {
             value: _snapshotDate(document['generated_at']),
           ),
           _ContractDetailRow(
-            label: 'Ambiente',
-            value:
-                _snapshotText(document['environment']) == 'test'
-                    ? 'TEST'
-                    : _snapshotText(document['environment']),
-          ),
-          _ContractDetailRow(
             label: 'Prestador contractual',
             value: _snapshotText(company['legal_name']),
           ),
@@ -1055,10 +1048,14 @@ String _contractReason(List<String> reasons) {
         'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.',
     'demo_database_identity_unverified':
         'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.',
+    'test_financial_scope_unverified':
+        'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.',
     'booking_not_confirmed': 'La reservación aún no está confirmada.',
     'passengers_incomplete':
         'Falta completar los nombres de los pasajeros reservados.',
     'deposit_not_confirmed': 'Laravel aún no confirma el anticipo requerido.',
+    'payment_scope_mismatch':
+        'El pago requiere una revisión antes de preparar el contrato.',
     'refund_or_financial_review':
         'La reservación tiene un reembolso o una revisión financiera pendiente.',
     'financial_review_open':
@@ -1066,13 +1063,13 @@ String _contractReason(List<String> reasons) {
     'document_integrity_invalid':
         'La integridad del documento requiere revisión. No lo abras ni lo firmes.',
     'docusign_test_unavailable':
-        'DocuSign DEMO no tiene credenciales completas o está deshabilitado.',
+        'La firma electrónica no está disponible para esta reservación.',
     'docusign_live_unavailable':
-        'DocuSign LIVE no está disponible para esta reservación.',
+        'La firma electrónica no está disponible para esta reservación.',
     'docusign_test_webhook_unavailable':
-        'Falta configurar el webhook seguro de DocuSign DEMO.',
+        'La confirmación de firma electrónica no está disponible por el momento.',
     'docusign_live_webhook_unavailable':
-        'Falta configurar el webhook seguro de DocuSign LIVE.',
+        'La confirmación de firma electrónica no está disponible por el momento.',
     'balance_deadline_passed':
         'Venció el plazo de liquidación; Laravel no autoriza pagar el saldo.',
     'contract_signature_required':

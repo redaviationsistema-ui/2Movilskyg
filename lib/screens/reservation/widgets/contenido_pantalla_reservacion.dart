@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/acceso_comercial_cliente.dart';
+import '../../../core/flight_itinerary_validation.dart';
 import '../../../models/aeropuerto.dart';
 import '../../../models/modelo_ruta.dart';
 import '../../../providers/proveedor_reservaciones.dart';
@@ -82,6 +83,7 @@ class ReservationScreenContent extends StatelessWidget {
     final isPrimaryFormReady =
         primaryRoute.fromAirport != null &&
         primaryRoute.toAirport != null &&
+        primaryRoute.fromAirport != primaryRoute.toAirport &&
         primaryRoute.startDate != null;
     // TEMPORAL: ACCESO COMERCIAL DESACTIVADO — 2026-10-14
     // Keep the original checks intact for restoration; the override only opens quote entry.
@@ -185,6 +187,35 @@ class ReservationScreenContent extends StatelessWidget {
   }
 }
 
+class _FlightLegHeading extends StatelessWidget {
+  const _FlightLegHeading({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Container(
+        width: 3,
+        height: 18,
+        decoration: BoxDecoration(
+          color: const Color(0xFFD9B25F),
+          borderRadius: BorderRadius.circular(4),
+        ),
+      ),
+      const SizedBox(width: 9),
+      Text(
+        title,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    ],
+  );
+}
+
 class _LuxuryQuoteForm extends StatelessWidget {
   const _LuxuryQuoteForm({
     super.key,
@@ -248,8 +279,21 @@ class _LuxuryQuoteForm extends StatelessWidget {
         reservation.routes.isNotEmpty &&
         _isRouteComplete(reservation.routes.last);
     final canPreview = switch (tripType) {
-      'Multidestino' => _completeRouteCount(reservation.routes) >= 2,
-      'Ida y vuelta' => isReady && returnDate != null,
+      'Multidestino' =>
+        reservation.routes.length >= 2 &&
+            _completeRouteCount(reservation.routes) ==
+                reservation.routes.length &&
+            _routesAreValidInOrder(reservation.routes),
+      'Ida y vuelta' =>
+        isReady &&
+            returnDate != null &&
+            returnTime != null &&
+            isCompatibleReturnFlightTime(
+              departureDate: primaryRoute.startDate,
+              departureTime: departureTime,
+              returnDate: returnDate,
+              returnTime: returnTime,
+            ),
       _ => isReady,
     };
 
@@ -362,91 +406,133 @@ class _LuxuryQuoteForm extends StatelessWidget {
                   child: _LuxuryFormField(
                     icon: Icons.schedule_rounded,
                     label: 'Hora',
-                    value: departureTime?.format(context) ?? '',
+                    value:
+                        departureTime?.format(context) ??
+                        (primaryRoute.startDate == null
+                            ? ''
+                            : TimeOfDay.fromDateTime(
+                              primaryRoute.startDate!,
+                            ).format(context)),
                     placeholder: 'Seleccionar',
                     onTap: onPickTime,
                   ),
                 ),
               ],
             ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeInOutCubic,
+              alignment: Alignment.topCenter,
+              child:
+                  tripType == 'Ida y vuelta'
+                      ? Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const _FlightLegHeading(title: 'Vuelo de regreso'),
+                            const SizedBox(height: 10),
+                            KeyedSubtree(
+                              key: routeKeyForIndex?.call(1),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: _LuxuryFormField(
+                                      icon: Icons.event_repeat_outlined,
+                                      label: 'Regreso',
+                                      value:
+                                          returnDate == null
+                                              ? ''
+                                              : dateFormat.format(returnDate!),
+                                      placeholder: 'Fecha',
+                                      onTap: onPickReturnDate,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: _LuxuryFormField(
+                                      icon: Icons.more_time_rounded,
+                                      label: 'Hora',
+                                      value: returnTime?.format(context) ?? '',
+                                      placeholder: 'Seleccionar',
+                                      onTap: onPickReturnTime,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                      : const SizedBox.shrink(),
+            ),
             const SizedBox(height: 14),
             _LuxuryPassengerField(
               value: reservation.passengers,
               onChanged: onPassengerChanged,
             ),
-            if (tripType == 'Ida y vuelta') ...[
-              const SizedBox(height: 14),
-              KeyedSubtree(
-                key: routeKeyForIndex?.call(1),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _LuxuryFormField(
-                        icon: Icons.event_repeat_outlined,
-                        label: 'Regreso',
-                        value:
-                            returnDate == null
-                                ? ''
-                                : dateFormat.format(returnDate!),
-                        placeholder: 'Fecha',
-                        onTap: onPickReturnDate,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: _LuxuryFormField(
-                        icon: Icons.more_time_rounded,
-                        label: 'Hora',
-                        value: returnTime?.format(context) ?? '',
-                        placeholder: 'Seleccionar',
-                        onTap: onPickReturnTime,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (tripType == 'Multidestino') ...[
-              const SizedBox(height: 14),
-              const RouteHeader(title: 'Tramo 1'),
-              const SizedBox(height: 10),
-              ...List.generate(
-                reservation.routes.length - 1,
-                (extraIndex) => KeyedSubtree(
-                  key: routeKeyForIndex?.call(extraIndex + 1),
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: MultiLegCard(
-                      index: extraIndex + 1,
-                      route: reservation.routes[extraIndex + 1],
-                      onPickOrigin: () => onPickRouteOrigin(extraIndex + 1),
-                      onPickDestination:
-                          () => onPickRouteDestination(extraIndex + 1),
-                      onPickDate: () => onPickRouteDate(extraIndex + 1),
-                      onPickTime: () => onPickRouteTime(extraIndex + 1),
-                      onRemove: () => onRemoveRoute(extraIndex + 1),
-                      formatDate: dateFormat,
-                      originLocked: true,
-                    ),
-                  ),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: canAddMultiCityRoute ? onAddRoute : null,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('+ Agregar otro destino'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFD9B25F),
-                  minimumSize: const Size.fromHeight(48),
-                  side: BorderSide(
-                    color: const Color(0xFFD9B25F).withValues(alpha: .45),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-              ),
-            ],
+            AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeInOutCubic,
+              alignment: Alignment.topCenter,
+              child:
+                  tripType == 'Multidestino'
+                      ? Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Column(
+                          children: [
+                            const RouteHeader(title: 'Tramo 1'),
+                            const SizedBox(height: 10),
+                            ...List.generate(
+                              reservation.routes.length - 1,
+                              (extraIndex) => KeyedSubtree(
+                                key: routeKeyForIndex?.call(extraIndex + 1),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: MultiLegCard(
+                                    index: extraIndex + 1,
+                                    route: reservation.routes[extraIndex + 1],
+                                    onPickOrigin:
+                                        () => onPickRouteOrigin(extraIndex + 1),
+                                    onPickDestination:
+                                        () => onPickRouteDestination(
+                                          extraIndex + 1,
+                                        ),
+                                    onPickDate:
+                                        () => onPickRouteDate(extraIndex + 1),
+                                    onPickTime:
+                                        () => onPickRouteTime(extraIndex + 1),
+                                    onRemove:
+                                        () => onRemoveRoute(extraIndex + 1),
+                                    formatDate: dateFormat,
+                                    originLocked: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed:
+                                  canAddMultiCityRoute ? onAddRoute : null,
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('+ Agregar otro destino'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFD9B25F),
+                                minimumSize: const Size.fromHeight(48),
+                                side: BorderSide(
+                                  color: const Color(
+                                    0xFFD9B25F,
+                                  ).withValues(alpha: .45),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                      : const SizedBox.shrink(),
+            ),
             const SizedBox(height: 16),
             _QuoteScaleButton(
               onTap:
@@ -540,6 +626,20 @@ class _LuxuryQuoteForm extends StatelessWidget {
     return route.fromAirport != null &&
         route.toAirport != null &&
         route.startDate != null;
+  }
+
+  static bool _routesAreValidInOrder(List<RouteModel> routes) {
+    DateTime? previousDate;
+    for (final route in routes) {
+      final date = route.startDate;
+      if (!_isRouteComplete(route) ||
+          route.fromAirport == route.toAirport ||
+          (previousDate != null && date!.isBefore(previousDate))) {
+        return false;
+      }
+      previousDate = date;
+    }
+    return true;
   }
 }
 
@@ -747,7 +847,11 @@ class _LuxuryTripTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const options = ['Solo ida', 'Redondo', 'Multidestino'];
+    const options = [
+      (value: 'Solo ida', label: 'Solo ida'),
+      (value: 'Ida y vuelta', label: 'Redondo'),
+      (value: 'Multidestino', label: 'Multidestino'),
+    ];
     return Container(
       height: 52,
       padding: const EdgeInsets.all(4),
@@ -759,10 +863,10 @@ class _LuxuryTripTabs extends StatelessWidget {
       child: Row(
         children:
             options.map((option) {
-              final active = option == value;
+              final active = option.value == value;
               return Expanded(
                 child: GestureDetector(
-                  onTap: () => onChanged(option),
+                  onTap: () => onChanged(option.value),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 240),
                     alignment: Alignment.center,
@@ -780,7 +884,7 @@ class _LuxuryTripTabs extends StatelessWidget {
                               : null,
                     ),
                     child: Text(
-                      option,
+                      option.label,
                       maxLines: 1,
                       style: TextStyle(
                         color:

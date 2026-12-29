@@ -554,7 +554,7 @@ void main() {
       find.byKey(const ValueKey('illustrative-aircraft-marker')),
       findsOneWidget,
     );
-    expect(find.text('ANIMACIÓN ILUSTRATIVA'), findsOneWidget);
+    expect(find.text(''), findsOneWidget);
     expect(find.byTooltip('Pausar recorrido ilustrativo'), findsOneWidget);
     expect(find.text('1×'), findsOneWidget);
   });
@@ -582,7 +582,7 @@ void main() {
       find.byKey(const ValueKey('illustrative-aircraft-marker')),
       findsNothing,
     );
-    expect(find.text('ANIMACIÓN ILUSTRATIVA'), findsOneWidget);
+    expect(find.text(''), findsOneWidget);
     expect(find.byTooltip('Pausar recorrido ilustrativo'), findsNothing);
   });
 }

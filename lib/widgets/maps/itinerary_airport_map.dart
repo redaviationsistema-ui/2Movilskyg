@@ -677,7 +677,7 @@ class _IllustrativeAnimationBadge extends StatelessWidget {
       child: const Padding(
         padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         child: Text(
-          'ANIMACIÓN ILUSTRATIVA',
+          '',
           style: TextStyle(
             color: Color(0xFFFFF8E7),
             fontSize: 9,

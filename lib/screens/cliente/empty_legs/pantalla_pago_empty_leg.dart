@@ -1427,6 +1427,9 @@ String _emptyLegContractReason(List<String> reasons) {
   if (reasons.contains('demo_database_identity_unverified')) {
     return 'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.';
   }
+  if (reasons.contains('test_financial_scope_unverified')) {
+    return 'La documentación de prueba todavía no está disponible. Vuelve a consultar en un momento.';
+  }
   if (reasons.contains('test_signature_disabled')) {
     return 'La firma no está habilitada para esta reservación de prueba.';
   }
@@ -1434,13 +1437,13 @@ String _emptyLegContractReason(List<String> reasons) {
     return 'La firma electrónica de prueba no está configurada.';
   }
   if (reasons.contains('docusign_live_unavailable')) {
-    return 'La firma electrónica LIVE no está configurada para esta reservación.';
+    return 'La firma electrónica no está disponible para esta reservación.';
   }
   if (reasons.contains('docusign_test_webhook_unavailable')) {
-    return 'Laravel no tiene configurado el webhook seguro de DocuSign TEST.';
+    return 'La confirmación de firma electrónica no está disponible por el momento.';
   }
   if (reasons.contains('docusign_live_webhook_unavailable')) {
-    return 'Laravel no tiene configurado el webhook seguro de DocuSign LIVE.';
+    return 'La confirmación de firma electrónica no está disponible por el momento.';
   }
   if (reasons.contains('document_integrity_invalid')) {
     return 'El documento requiere revisión antes de abrirlo o firmarlo.';
@@ -1450,6 +1453,9 @@ String _emptyLegContractReason(List<String> reasons) {
   }
   if (reasons.contains('deposit_not_confirmed')) {
     return 'Laravel aún no confirma el anticipo necesario para preparar el contrato.';
+  }
+  if (reasons.contains('payment_scope_mismatch')) {
+    return 'El pago requiere una revisión antes de preparar el contrato.';
   }
   return 'Laravel todavía no autoriza una acción contractual. Actualiza el estado para consultar cambios.';
 }

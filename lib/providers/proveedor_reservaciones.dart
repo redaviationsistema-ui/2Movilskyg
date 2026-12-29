@@ -779,9 +779,7 @@ class ReservationProvider extends ChangeNotifier {
             : normalizedLegs.length == 2 && inferredClosedRoute
             ? 'round_trip'
             : 'one_way';
-    final shouldCloseRoute =
-        tripType == 'multi_leg' &&
-        (inferredClosedRoute || normalizedLegs.length > 1);
+    final shouldCloseRoute = tripType == 'multi_leg' && inferredClosedRoute;
     final departureDatetime =
         firstLeg?['departure_datetime']?.toString().trim() ?? '';
     final String? returnDatetime =

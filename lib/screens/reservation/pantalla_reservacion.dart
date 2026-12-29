@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/acceso_comercial_cliente.dart';
+import '../../core/flight_itinerary_validation.dart';
 import '../../models/aeropuerto.dart';
 import '../../models/modelo_ruta.dart';
 import '../../providers/proveedor_autenticacion.dart';
@@ -108,12 +109,10 @@ class _ReservationScreenState extends State<ReservationScreen> {
           hasCommercialAccessData: auth.accessData != null,
           onOpenMembership: _openMembershipCenter,
           onTripTypeChanged: (value) {
+            if (value == _tripType) return;
+            Feedback.forTap(context);
             setState(() {
               _tripType = value;
-              if (value != 'Ida y vuelta') {
-                _returnDate = null;
-                _returnTime = null;
-              }
             });
             reservation.setBookingTripLabel(value);
             if (value == 'Multidestino') {
@@ -126,12 +125,24 @@ class _ReservationScreenState extends State<ReservationScreen> {
           onPickOrigin:
               () => _pickAirport(
                 title: 'Selecciona origen',
-                onSelected: (airport) => reservation.setFromAirport(0, airport),
+                onSelected: (airport) {
+                  if (reservation.routes.first.toAirport == airport) {
+                    _showMessage('El origen y destino deben ser diferentes.');
+                    return;
+                  }
+                  reservation.setFromAirport(0, airport);
+                },
               ),
           onPickDestination:
               () => _pickAirport(
                 title: 'Selecciona destino',
-                onSelected: (airport) => reservation.setToAirport(0, airport),
+                onSelected: (airport) {
+                  if (reservation.routes.first.fromAirport == airport) {
+                    _showMessage('El origen y destino deben ser diferentes.');
+                    return;
+                  }
+                  reservation.setToAirport(0, airport);
+                },
               ),
           onPickPrimaryDate: () => _pickDateForRoute(reservation, 0),
           onPickDepartureTime: _pickDepartureTime,
@@ -145,8 +156,13 @@ class _ReservationScreenState extends State<ReservationScreen> {
           onPickRouteDestination:
               (index) => _pickAirport(
                 title: 'Destino tramo ${index + 1}',
-                onSelected:
-                    (airport) => reservation.setToAirport(index, airport),
+                onSelected: (airport) {
+                  if (reservation.routes[index].fromAirport == airport) {
+                    _showMessage('El origen y destino deben ser diferentes.');
+                    return;
+                  }
+                  reservation.setToAirport(index, airport);
+                },
               ),
           onPickRouteDate: (index) => _pickDateForRoute(reservation, index),
           onPickRouteTime: (index) => _pickTimeForRoute(reservation, index),
@@ -275,8 +291,18 @@ class _ReservationScreenState extends State<ReservationScreen> {
       return;
     }
 
-    if (_tripType == 'Ida y vuelta' && _returnDate == null) {
-      _showMessage('Selecciona la fecha de regreso.');
+    if (_tripType == 'Ida y vuelta' &&
+        !isCompatibleReturnFlightTime(
+          departureDate: route.startDate,
+          departureTime: _departureTime,
+          returnDate: _returnDate,
+          returnTime: _returnTime,
+        )) {
+      _showMessage(
+        _returnDate == null || _returnTime == null
+            ? 'Completa fecha y hora del regreso.'
+            : 'El regreso debe ser posterior a la salida.',
+      );
       return;
     }
 
@@ -487,6 +513,27 @@ class _ReservationScreenState extends State<ReservationScreen> {
         previousTime?.minute ?? 0,
       ),
     );
+    if (index == 0 &&
+        _tripType == 'Ida y vuelta' &&
+        _returnDate != null &&
+        (_dateOnly(
+              _returnDate!,
+            ).isBefore(_dateOnly(reservation.routes.first.startDate!)) ||
+            (_returnTime != null &&
+                !isCompatibleReturnFlightTime(
+                  departureDate: reservation.routes.first.startDate,
+                  departureTime: _departureTime,
+                  returnDate: _returnDate,
+                  returnTime: _returnTime,
+                )))) {
+      setState(() {
+        _returnDate = null;
+        _returnTime = null;
+      });
+      _showMessage(
+        'La fecha de regreso dejó de ser válida. Selecciónala de nuevo.',
+      );
+    }
   }
 
   Future<void> _pickTimeForRoute(
@@ -516,9 +563,8 @@ class _ReservationScreenState extends State<ReservationScreen> {
   }
 
   Future<void> _pickReturnDate() async {
-    final departureDate =
-        context.read<ReservationProvider>().routes.first.startDate ??
-        DateTime.now();
+    final reservation = context.read<ReservationProvider>();
+    final departureDate = reservation.routes.first.startDate ?? DateTime.now();
     final firstReturnDate = DateTime(
       departureDate.year,
       departureDate.month,
@@ -526,23 +572,46 @@ class _ReservationScreenState extends State<ReservationScreen> {
     );
     final picked = await showDatePicker(
       context: context,
-      initialDate: _returnDate ?? firstReturnDate.add(const Duration(days: 1)),
+      initialDate: _returnDate ?? firstReturnDate,
       firstDate: firstReturnDate,
       lastDate: DateTime.now().add(const Duration(days: 730)),
     );
 
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    if (_returnTime != null &&
+        !isCompatibleReturnFlightTime(
+          departureDate: reservation.routes.first.startDate,
+          departureTime: _departureTime,
+          returnDate: picked,
+          returnTime: _returnTime,
+        )) {
+      _showMessage('El regreso debe ser posterior a la salida.');
+      return;
+    }
     setState(() {
       _returnDate = picked;
     });
   }
 
   Future<void> _pickDepartureTime() async {
+    final reservation = context.read<ReservationProvider>();
+    final departureDate = reservation.routes.first.startDate ?? DateTime.now();
     final picked = await showTimePicker(
       context: context,
       initialTime: _departureTime ?? const TimeOfDay(hour: 9, minute: 0),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    if (_returnDate != null &&
+        _returnTime != null &&
+        !isCompatibleReturnFlightTime(
+          departureDate: departureDate,
+          departureTime: picked,
+          returnDate: _returnDate,
+          returnTime: _returnTime,
+        )) {
+      _showMessage('El regreso debe ser posterior a la salida.');
+      return;
+    }
     setState(() {
       _departureTime = picked;
     });
@@ -553,7 +622,18 @@ class _ReservationScreenState extends State<ReservationScreen> {
       context: context,
       initialTime: _returnTime ?? const TimeOfDay(hour: 17, minute: 0),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    final reservation = context.read<ReservationProvider>();
+    if (_returnDate != null &&
+        !isCompatibleReturnFlightTime(
+          departureDate: reservation.routes.first.startDate,
+          departureTime: _departureTime,
+          returnDate: _returnDate,
+          returnTime: picked,
+        )) {
+      _showMessage('El regreso debe ser posterior a la salida.');
+      return;
+    }
     setState(() {
       _returnTime = picked;
     });
@@ -584,6 +664,17 @@ class _ReservationScreenState extends State<ReservationScreen> {
 
     return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
+
+  DateTime _departureDateTime(ReservationProvider reservation) =>
+      _mergeDateAndTime(
+        reservation.routes.first.startDate ??
+            reservation.startDate ??
+            DateTime.now(),
+        _departureTime,
+      );
+
+  DateTime _dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
 
   void _showMessage(String message) {
     final palette = context.clientPalette;

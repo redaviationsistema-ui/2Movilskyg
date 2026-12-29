@@ -233,6 +233,72 @@ void main() {
     );
 
     test(
+      'sends solo ida as one commercial leg without a requested return',
+      () async {
+        Map<String, dynamic>? capturedPreviewPayload;
+        final provider = ReservationProvider(
+          apiClient: _api((request) async {
+            capturedPreviewPayload =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            return _json(200, {'matches': []});
+          }),
+        );
+        addTearDown(provider.dispose);
+
+        provider.setBookingTripLabel('Solo ida');
+        provider.routes.first
+          ..fromAirport = _airport('Toluca', 'MMTO', 'TLC')
+          ..toAirport = _airport('Guaymas', 'MMGM', 'GYM')
+          ..startDate = DateTime(2026, 8, 3, 9);
+        provider.passengers = 3;
+
+        await provider.previewCurrentSelection();
+
+        expect(capturedPreviewPayload!['trip_type'], 'one_way');
+        expect(capturedPreviewPayload!['close_route'], isFalse);
+        expect(capturedPreviewPayload!['legs'], hasLength(1));
+        expect(capturedPreviewPayload!['return_date'], isNull);
+        expect(capturedPreviewPayload!['return_datetime'], isNull);
+        expect(capturedPreviewPayload!['passengers'], 3);
+      },
+    );
+
+    test(
+      'keeps an open multidestino itinerary commercial legs separate from route closure',
+      () async {
+        Map<String, dynamic>? capturedPreviewPayload;
+        final provider = ReservationProvider(
+          apiClient: _api((request) async {
+            capturedPreviewPayload =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            return _json(200, {'matches': []});
+          }),
+        );
+        addTearDown(provider.dispose);
+
+        provider.setBookingTripLabel('Multidestino');
+        provider.routes.first
+          ..fromAirport = _airport('Toluca', 'MMTO', 'TLC')
+          ..toAirport = _airport('Guaymas', 'MMGM', 'GYM')
+          ..startDate = DateTime(2026, 8, 3, 9);
+        provider.addRoute(allowIncomplete: true);
+        provider.routes[1]
+          ..fromAirport = _airport('Guaymas', 'MMGM', 'GYM')
+          ..toAirport = _airport('Monterrey', 'MMMY', 'MTY')
+          ..startDate = DateTime(2026, 8, 4, 11);
+
+        await provider.previewCurrentSelection();
+
+        expect(capturedPreviewPayload!['trip_type'], 'multi_leg');
+        expect(capturedPreviewPayload!['close_route'], isFalse);
+        expect(capturedPreviewPayload!['open_route'], isTrue);
+        expect(capturedPreviewPayload!['legs'], hasLength(2));
+        expect(capturedPreviewPayload!['requirements'], hasLength(1));
+        expect(capturedPreviewPayload!['destination'], 'MMGM');
+      },
+    );
+
+    test(
       'sends closed two-leg itineraries as round trip with the selected return date',
       () async {
         Map<String, dynamic>? capturedPreviewPayload;
