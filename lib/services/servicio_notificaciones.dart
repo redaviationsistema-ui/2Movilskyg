@@ -269,6 +269,24 @@ class PushNotificationsService {
         );
         return;
       }
+      if (Platform.isIOS) {
+        String? apnsToken;
+        for (var attempt = 0; attempt < 4; attempt++) {
+          apnsToken = await _messaging.getAPNSToken();
+          if (apnsToken?.trim().isNotEmpty == true) break;
+          if (attempt < 3) {
+            await Future<void>.delayed(
+              Duration(milliseconds: 250 * (attempt + 1)),
+            );
+          }
+        }
+        if (apnsToken == null || apnsToken.trim().isEmpty) {
+          _diagnostic(
+            'No se registró el dispositivo iOS: apns_token_unavailable.',
+          );
+          return;
+        }
+      }
       final uuid = await _deviceUuid();
       final token = await _messaging.getToken();
       if (token == null || token.trim().isEmpty) {
