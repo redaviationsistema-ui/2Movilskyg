@@ -8,10 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 import 'package:uuid/uuid.dart';
 
 import '../core/cliente_api.dart';
 import '../core/config/app_environment.dart';
+import 'push_notification_permission_policy.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -41,11 +44,14 @@ class PushNotificationsService {
   static StackTrace? _initializationStackTrace;
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static const String _deviceUuidKey = 'red_sky_device_uuid';
+  static const String _permissionRequestMadeKey =
+      'red_sky_push_permission_request_made';
   static final StreamController<Map<String, dynamic>> _openedMessages =
       StreamController<Map<String, dynamic>>.broadcast();
   static final StreamController<Map<String, dynamic>> _receivedMessages =
       StreamController<Map<String, dynamic>>.broadcast();
   static final List<Map<String, dynamic>> _pendingOpenedMessages = [];
+  static final Set<String> _shownForegroundEventIds = {};
 
   static Stream<Map<String, dynamic>> get openedMessages =>
       _openedMessages.stream;
@@ -142,6 +148,26 @@ class PushNotificationsService {
 
   static Future<bool> requestPermissionContextually() async {
     try {
+      if (!_firebaseReady) return false;
+      final current = await _messaging.getNotificationSettings();
+      final alreadyRequested =
+          await _secureStorage.read(key: _permissionRequestMadeKey) == 'true';
+      final alreadyAllowed =
+          current.authorizationStatus == AuthorizationStatus.authorized ||
+          current.authorizationStatus == AuthorizationStatus.provisional;
+      if (alreadyAllowed) {
+        await syncAuthenticatedDevice();
+        return true;
+      }
+
+      if (!shouldRequestNotificationPermission(
+        status: current.authorizationStatus,
+        requestWasMade: alreadyRequested,
+      )) {
+        await openAppSettings();
+        return false;
+      }
+
       final settings = await _messaging.requestPermission(
         alert: true,
         announcement: false,
@@ -151,6 +177,7 @@ class PushNotificationsService {
         provisional: false,
         sound: true,
       );
+      await _secureStorage.write(key: _permissionRequestMadeKey, value: 'true');
       _diagnostic('Permiso push: ${settings.authorizationStatus}');
       final allowed =
           settings.authorizationStatus == AuthorizationStatus.authorized ||
@@ -160,6 +187,17 @@ class PushNotificationsService {
     } catch (error, stackTrace) {
       _diagnostic('No se pudo solicitar permiso push.', error, stackTrace);
       return false;
+    }
+  }
+
+  static Future<AuthorizationStatus> authorizationStatus() async {
+    if (!_firebaseReady) return AuthorizationStatus.notDetermined;
+    try {
+      final settings = await _messaging.getNotificationSettings();
+      return settings.authorizationStatus;
+    } catch (error, stackTrace) {
+      _diagnostic('No se pudo consultar el permiso push.', error, stackTrace);
+      return AuthorizationStatus.notDetermined;
     }
   }
 
@@ -248,18 +286,31 @@ class PushNotificationsService {
     }
   }
 
-  static Future<void> revokeAuthenticatedDevice() async {
-    if (!ApiClient.instance.hasToken) return;
+  static Future<bool> revokeAuthenticatedDevice() async {
+    if (!ApiClient.instance.hasToken) return false;
     try {
       await ApiClient.instance.revokeDevice(await _deviceUuid());
+      return true;
     } catch (error, stackTrace) {
       _diagnostic(
         'No se pudo revocar remotamente el dispositivo.',
         error,
         stackTrace,
       );
+      return false;
     }
   }
+
+  static Future<void> clearLocalToken() async {
+    if (!_firebaseReady) return;
+    try {
+      await _messaging.deleteToken();
+    } catch (error, stackTrace) {
+      _diagnostic('No se pudo borrar el token FCM local.', error, stackTrace);
+    }
+  }
+
+  static Future<String> deviceUuidForCurrentInstallation() => _deviceUuid();
 
   static Future<String> _deviceUuid() async {
     final existing = await _secureStorage.read(key: _deviceUuidKey);
@@ -304,6 +355,16 @@ class PushNotificationsService {
     final notification = message.notification;
     if (notification == null) return;
 
+    final eventId = message.data['event_uuid']?.toString().trim() ?? '';
+    final isCharterEvent =
+        message.data['domain'] == 'charter' && eventId.isNotEmpty;
+    if (isCharterEvent) {
+      if (!_shownForegroundEventIds.add(eventId)) return;
+      if (_shownForegroundEventIds.length > 128) {
+        _shownForegroundEventIds.remove(_shownForegroundEventIds.first);
+      }
+    }
+
     const androidDetails = AndroidNotificationDetails(
       'redsky_general_notifications',
       'Red Sky Notifications',
@@ -314,11 +375,19 @@ class PushNotificationsService {
     const iosDetails = DarwinNotificationDetails();
 
     await _localNotifications.show(
-      notification.hashCode,
+      isCharterEvent ? _stableNotificationId(eventId) : notification.hashCode,
       notification.title,
       notification.body,
       const NotificationDetails(android: androidDetails, iOS: iosDetails),
       payload: jsonEncode(message.data),
     );
+  }
+
+  static int _stableNotificationId(String value) {
+    var hash = 0x811c9dc5;
+    for (final unit in value.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
   }
 }

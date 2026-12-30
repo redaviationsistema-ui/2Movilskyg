@@ -113,11 +113,7 @@ void main() {
         ('tracking_live', false, 'Tu operación está en curso'),
         ('completed', false, 'Tu vuelo ha finalizado'),
         ('cancelled', true, 'Tu vuelo fue cancelado'),
-        (
-          'unrecognized_state',
-          false,
-          'El estado operativo está por confirmar.',
-        ),
+        ('unrecognized_state', false, 'Estado por confirmar'),
         ('confirmed', true, 'Todo listo para tu vuelo'),
       ];
       for (var index = 0; index < cases.length; index++) {
@@ -173,73 +169,32 @@ void main() {
     expect(find.text('Todo listo para tu vuelo'), findsNothing);
     expect(find.text('Estamos preparando tu viaje'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('ESTADO DE PREPARACIÓN'),
+      find.text('ITINERARIO'),
       100,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Preparación completada'), findsOneWidget);
+    expect(find.text('ITINERARIO'), findsOneWidget);
   });
 
-  testWidgets(
-    'keeps milestone confirmations independent and combines next step content',
-    (tester) async {
-      final semantics = tester.ensureSemantics();
+  testWidgets('keeps operational preparation out of flight details', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        id: 'A',
+        loader: (_) async => _brief(id: 'A', crewConfirmed: true),
+        flightRequest: {'passengers': 4},
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        _app(
-          id: 'A',
-          loader:
-              (_) async => _brief(
-                id: 'A',
-                overrides: {
-                  'payment': {'confirmed': false},
-                  'aircraft': {},
-                  'provider': {'assigned': false},
-                  'crew': {'assigned': false, 'confirmed': false},
-                  'checklist': {
-                    'exists': true,
-                    'completed': 1,
-                    'total': 5,
-                    'percentage': 20,
-                    'is_complete': false,
-                  },
-                },
-              ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Ver hitos de preparación'),
-        150,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(
-        find.bySemanticsLabel('Pago confirmado: pendiente'),
-        findsOneWidget,
-      );
-      expect(
-        find.bySemanticsLabel('Operador asignado: pendiente'),
-        findsOneWidget,
-      );
-      await tester.drag(find.byType(ListView).first, const Offset(0, -240));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Ver hitos de preparación'));
-      await tester.pumpAndSettle();
-      expect(find.text('Aeronave identificada · Pendiente'), findsOneWidget);
-      expect(find.text('Preparación en curso · En proceso'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('PRÓXIMO PASO'),
-        150,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('¿NECESITAS HACER ALGO?'), findsNothing);
-      expect(
-        find.text('No necesitas realizar ninguna acción por el momento.'),
-        findsOneWidget,
-      );
-      semantics.dispose();
-    },
-  );
+    expect(find.text('DETALLES DEL VUELO'), findsOneWidget);
+    expect(find.text('4 pax'), findsOneWidget);
+    expect(find.text('Jet de prueba'), findsOneWidget);
+    expect(find.text('ESTADO DE PREPARACIÓN'), findsNothing);
+    expect(find.text('PRÓXIMO PASO'), findsNothing);
+    expect(find.text('TRIPULACIÓN'), findsNothing);
+  });
 
   testWidgets(
     'shows four real legs and their presentation details without an invented return',
@@ -258,19 +213,62 @@ void main() {
         _app(id: 'A', loader: (_) async => _brief(id: 'A', legs: legs)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('PRIMER TRAMO · 4 TRAMOS'), findsOneWidget);
+      expect(find.text('PRIMER TRAMO'), findsNothing);
+      expect(find.text('IDA'), findsOneWidget);
+      expect(find.text('REGRESO'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('04'),
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('OR3 → DE3'), findsOneWidget);
+      expect(find.text('OR3'), findsOneWidget);
+      expect(find.text('DE3'), findsOneWidget);
       expect(find.textContaining('Punto real 3'), findsOneWidget);
       expect(find.textContaining('13:00'), findsOneWidget);
       expect(find.text('05'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('labels a reversed route as regreso and shows city names', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        id: 'return',
+        loader:
+            (_) async => _brief(
+              id: 'return',
+              legs: [
+                {
+                  'origin_icao': 'MMTO',
+                  'origin_city': 'Toluca',
+                  'destination_icao': 'MMVR',
+                  'destination_city': 'Veracruz',
+                  'departure_datetime': '2026-10-20T15:00:00',
+                },
+                {
+                  'origin_icao': 'MMVR',
+                  'origin_city': 'Veracruz',
+                  'destination_icao': 'MMTO',
+                  'destination_city': 'Toluca',
+                  'departure_datetime': '2026-10-22T15:00:00',
+                },
+              ],
+            ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('ITINERARIO'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('IDA'), findsOneWidget);
+    expect(find.text('REGRESO'), findsOneWidget);
+    expect(find.text('Toluca'), findsWidgets);
+    expect(find.text('Veracruz'), findsWidgets);
+  });
 
   testWidgets(
     'keeps partial flight data visible without inventing a route or presentation time',
@@ -283,7 +281,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('OPERACIÓN #44'), findsNothing);
-      expect(find.text('ESTADO POR CONFIRMAR'), findsOneWidget);
+      expect(find.text('Información de tu vuelo'), findsWidgets);
       expect(find.byType(Image), findsNothing);
       await tester.scrollUntilVisible(
         find.text('Itinerario por confirmar'),
@@ -383,24 +381,25 @@ void main() {
     },
   );
 
-  testWidgets(
-    'shows the backend visibility gate instead of local flight data',
-    (tester) async {
-      await tester.pumpWidget(
-        _app(id: 'A', loader: (_) async => _brief(id: 'A', visible: false)),
-      );
-      await tester.pumpAndSettle();
+  testWidgets('shows the backend visibility gate instead of local flight data', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(id: 'A', loader: (_) async => _brief(id: 'A', visible: false)),
+    );
+    await tester.pumpAndSettle();
 
-      expect(
-        find.text('Flight Brief disponible después de confirmar el pago.'),
-        findsOneWidget,
-      );
-      expect(find.text('MMTO'), findsNothing);
-    },
-  );
+    expect(
+      find.text(
+        'La información del vuelo estará disponible después de confirmar el pago.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('MMTO'), findsNothing);
+  });
 
   testWidgets(
-    'renders practical presentation fallback and crew confirmation from the payload',
+    'keeps the presentation location and omits operational crew details',
     (tester) async {
       await tester.pumpWidget(
         _app(
@@ -417,14 +416,8 @@ void main() {
 
       expect(find.text('DÓNDE PRESENTARTE'), findsOneWidget);
       expect(find.text('Por confirmar'), findsWidgets);
-      await tester.scrollUntilVisible(
-        find.text('Sofía Herrera'),
-        100,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Sofía Herrera'), findsOneWidget);
-      expect(find.text('Confirmada'), findsOneWidget);
-      expect(find.text('3 de 10 completadas'), findsOneWidget);
+      expect(find.text('Sofía Herrera'), findsNothing);
+      expect(find.text('ESTADO DE PREPARACIÓN'), findsNothing);
     },
   );
 
@@ -570,7 +563,8 @@ void main() {
     expect(find.text('ITINERARIO'), findsOneWidget);
     expect(find.text('01'), findsOneWidget);
     expect(find.text('02'), findsOneWidget);
-    expect(find.text('MMVR → MMUN'), findsOneWidget);
+    expect(find.text('MMVR'), findsWidgets);
+    expect(find.text('MMUN'), findsOneWidget);
   });
 
   testWidgets('uses the existing flight row legs when the brief omits them', (

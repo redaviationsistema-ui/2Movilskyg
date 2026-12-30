@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "604716471535",
+    "project_id": "sky-group-aviation-d8324",
+    "storage_bucket": "sky-group-aviation-d8324.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:604716471535:android:b5dbd8eb74a1f59044771a",
+        "android_client_info": {
+          "package_name": "com.redsky.skygmovil"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAJYUWdmxqL27G8VvqkCiY3bUSp2LiTH1Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

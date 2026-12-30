@@ -11,7 +11,6 @@ import '../../core/cliente_api.dart';
 import '../../core/client_request_matcher.dart';
 import '../reservation/pantalla_reservacion.dart';
 import 'empty_legs/pantalla_empty_legs.dart';
-import 'tema_cliente.dart';
 import 'views/pantalla_confirmacion_reserva_cliente.dart';
 import 'views/pantalla_contrato_cliente.dart';
 import 'views/pantalla_historial_cliente.dart';
@@ -104,7 +103,7 @@ class _ClientMobileWorkspaceScreenState
     ];
 
     return Scaffold(
-      backgroundColor: const Color(0xFF07111D),
+      backgroundColor: const Color(0xFF0B1521),
       body: Column(
         children: [
           Expanded(
@@ -185,14 +184,21 @@ class _ClientMobileWorkspaceScreenState
 
   Widget _buildTripsScreen(Map<String, dynamic>? activeRequest) {
     if (_tripsStage != _TripsStage.list && activeRequest == null) {
-      return _MissingClientRequestScreen(
-        onBack: () {
-          setState(() {
-            _selectedRequestId = null;
-            _tripsStage = _TripsStage.list;
-          });
-        },
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _tripsStage == _TripsStage.list) return;
+        final refreshedRequest = _findRequestById(
+          context.read<ReservationProvider>(),
+          _selectedRequestId,
+        );
+        if (refreshedRequest != null) return;
+        setState(() {
+          _selectedRequestId = null;
+          _tripsStage = _TripsStage.list;
+          _selectedIndex = 2;
+        });
+        unawaited(_persistCurrentFlow());
+      });
+      return _buildHistoryScreen();
     }
     switch (_tripsStage) {
       case _TripsStage.contract:
@@ -265,32 +271,33 @@ class _ClientMobileWorkspaceScreenState
           },
         );
       case _TripsStage.list:
-        return ClientHistoryScreen(
-          showBackButton: false,
-          onOpenEmptyLegBookings: () => openEmptyLegBookings(context),
-          onOpenSearch: () {
-            setState(() {
-              _selectedIndex = 0;
-            });
-          },
-          onOpenContract: (request) {
-            setState(() {
-              _selectedRequestId = _preferredRequestId(request);
-              _tripsStage = _TripsStage.contract;
-            });
-            unawaited(_persistCurrentFlow(request: request));
-          },
-          onOpenPayment: (request) {
-            setState(() {
-              _selectedRequestId = _preferredRequestId(request);
-              _tripsStage = _TripsStage.payment;
-            });
-            unawaited(_persistCurrentFlow(request: request));
-          },
-          onCommercialAccessRequired: _openCommercialAccessPayment,
-        );
+        return _buildHistoryScreen();
     }
   }
+
+  Widget _buildHistoryScreen() => ClientHistoryScreen(
+    showBackButton: false,
+    onOpenSearch: () {
+      setState(() {
+        _selectedIndex = 0;
+      });
+    },
+    onOpenContract: (request) {
+      setState(() {
+        _selectedRequestId = _preferredRequestId(request);
+        _tripsStage = _TripsStage.contract;
+      });
+      unawaited(_persistCurrentFlow(request: request));
+    },
+    onOpenPayment: (request) {
+      setState(() {
+        _selectedRequestId = _preferredRequestId(request);
+        _tripsStage = _TripsStage.payment;
+      });
+      unawaited(_persistCurrentFlow(request: request));
+    },
+    onCommercialAccessRequired: _openCommercialAccessPayment,
+  );
 
   void _openCommercialAccessPayment({bool openMembershipAfter = false}) {
     Navigator.of(context).push(
@@ -394,25 +401,40 @@ class _ClientMobileWorkspaceScreenState
     );
 
     final stageName = persisted['stage']?.toString() ?? '';
-    final restoredStage = _TripsStage.values.where(
+    final restoredStage = _TripsStage.values.firstWhere(
       (stage) => stage.name == stageName,
+      orElse: () => _TripsStage.list,
     );
+    final persistedRequestId =
+        persisted['current_request_id']?.toString().trim() ?? '';
+    final persistedReservationId =
+        persisted['current_reservation_id']?.toString().trim() ?? '';
+    final restoredRequest =
+        _findRequestById(reservationProvider, persistedRequestId) ??
+        _findRequestById(reservationProvider, persistedReservationId);
+    final missingRestoredRequest =
+        restoredStage != _TripsStage.list && restoredRequest == null;
+
     setState(() {
-      final persistedRequestId =
-          persisted['current_request_id']?.toString().trim() ?? '';
-      final persistedReservationId =
-          persisted['current_reservation_id']?.toString().trim() ?? '';
       _selectedRequestId =
-          persistedRequestId.isNotEmpty
+          missingRestoredRequest
+              ? null
+              : restoredRequest != null
+              ? _preferredRequestId(restoredRequest)
+              : persistedRequestId.isNotEmpty
               ? persistedRequestId
               : persistedReservationId.isNotEmpty
               ? persistedReservationId
               : null;
-      _tripsStage =
-          restoredStage.isEmpty ? _TripsStage.list : restoredStage.first;
+      _tripsStage = missingRestoredRequest ? _TripsStage.list : restoredStage;
       _selectedIndex =
-          _tripsStage == _TripsStage.list && _selectedRequestId == null ? 0 : 2;
+          missingRestoredRequest
+              ? 2
+              : _tripsStage == _TripsStage.list && _selectedRequestId == null
+              ? 0
+              : 2;
     });
+    if (missingRestoredRequest) unawaited(_persistCurrentFlow());
     for (final payload
         in PushNotificationsService.takePendingOpenedMessages()) {
       if (!mounted) return;
@@ -489,39 +511,3 @@ class _ClientMobileWorkspaceScreenState
 }
 
 enum _TripsStage { list, contract, payment, confirmation }
-
-class _MissingClientRequestScreen extends StatelessWidget {
-  const _MissingClientRequestScreen({required this.onBack});
-
-  final VoidCallback onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: context.clientPalette.background,
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.lock_outline_rounded, size: 48),
-                const SizedBox(height: 16),
-                const Text(
-                  'No encontramos una solicitud que coincida exactamente con este enlace. Por seguridad no abrimos contrato ni pago.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: onBack,
-                  child: const Text('Volver a Tus vuelos'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}

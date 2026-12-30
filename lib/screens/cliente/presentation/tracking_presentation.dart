@@ -151,6 +151,107 @@ List<ClientOperationTimelineEvent> trackingVisibleEvents(
   return List.unmodifiable(indexed.map((item) => item.$2));
 }
 
+class TrackingEventGroup {
+  const TrackingEventGroup(this.events);
+  final List<ClientOperationTimelineEvent> events;
+  ClientOperationTimelineEvent get latest => events.first;
+  int get count => events.length;
+}
+
+List<TrackingEventGroup> groupConsecutiveTrackingEvents(
+  List<ClientOperationTimelineEvent> events,
+) {
+  final groups = <TrackingEventGroup>[];
+  var index = 0;
+  while (index < events.length) {
+    final first = events[index];
+    final group = <ClientOperationTimelineEvent>[first];
+    var next = index + 1;
+    while (next < events.length && _sameTrackingEvent(first, events[next])) {
+      group.add(events[next]);
+      next++;
+    }
+    groups.add(TrackingEventGroup(List.unmodifiable(group)));
+    index = next;
+  }
+  return List.unmodifiable(groups);
+}
+
+bool _sameTrackingEvent(
+  ClientOperationTimelineEvent first,
+  ClientOperationTimelineEvent second,
+) =>
+    first.status.trim().toLowerCase() == second.status.trim().toLowerCase() &&
+    first.title.trim() == second.title.trim() &&
+    first.description.trim() == second.description.trim();
+
+/// Returns a confirmed step index: release, boarding, airborne, arrival.
+/// Release workflow events can contain `en_vuelo`; they are never treated as
+/// proof of takeoff. An ambiguous operation status needs an independent event.
+int? trackingProgressStage(
+  ClientOperationTracking tracking, {
+  List<ClientOperationTimelineEvent>? visibleEvents,
+}) {
+  int? explicitStage(String value, {required bool releaseEvent}) {
+    switch (value.trim().toLowerCase()) {
+      case 'operational_ready':
+      case 'ready':
+        return 0;
+      case 'boarding':
+      case 'embarking':
+      case 'boarded':
+        return 1;
+      case 'in_flight':
+      case 'airborne':
+        return releaseEvent ? null : 2;
+      case 'en_vuelo':
+        return releaseEvent ? null : 2;
+      case 'landed':
+      case 'arrival_confirmed':
+      case 'arrived':
+        return 3;
+      default:
+        return null;
+    }
+  }
+
+  final events = visibleEvents ?? trackingVisibleEvents(tracking);
+  final status = tracking.status.trim().toLowerCase();
+  if (status == 'en_vuelo') {
+    final latest = events.firstOrNull;
+    final confirmedFlight =
+        latest != null &&
+        !isProviderRelease(latest) &&
+        const {
+          'in_flight',
+          'airborne',
+          'en_vuelo',
+        }.contains(latest.status.trim().toLowerCase());
+    if (confirmedFlight) return 2;
+    if (latest != null &&
+        isProviderRelease(latest) &&
+        trackingEventLabel(latest) == 'Listo para operar') {
+      return 0;
+    }
+    return null;
+  }
+  final current = explicitStage(status, releaseEvent: false);
+  if (current != null) return current;
+
+  for (final event in events) {
+    final stage = explicitStage(
+      event.status,
+      releaseEvent: isProviderRelease(event),
+    );
+    if (stage != null) return stage;
+    if (isProviderRelease(event) &&
+        trackingEventLabel(event) == 'Listo para operar') {
+      return 0;
+    }
+  }
+  return null;
+}
+
 class TrackingStatusPresentation {
   const TrackingStatusPresentation(
     this.title,

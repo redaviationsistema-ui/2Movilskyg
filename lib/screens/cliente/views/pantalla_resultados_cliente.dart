@@ -9,6 +9,7 @@ import '../../../core/quote_price_formatter.dart';
 import '../../../models/modelo_ruta.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
+import '../empty_legs/pantalla_notificaciones_empty_legs.dart';
 import '../tema_cliente.dart';
 
 class ClientResultsScreen extends StatefulWidget {
@@ -80,12 +81,18 @@ class _ClientResultsScreenState extends State<ClientResultsScreen> {
                           ),
                         ),
                       ),
-                      const _ResultsHeaderIcon(
+                      _ResultsHeaderIcon(
                         icon: Icons.notifications_none_rounded,
+                        tooltip: 'Notificaciones',
                         showIndicator: true,
+                        onTap: () => openEmptyLegNotifications(context),
                       ),
                       const SizedBox(width: 8),
-                      const _ResultsHeaderIcon(icon: Icons.tune_rounded),
+                      _ResultsHeaderIcon(
+                        icon: Icons.tune_rounded,
+                        tooltip: 'Ordenar resultados',
+                        onTap: _openSortOptions,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -164,6 +171,38 @@ class _ClientResultsScreenState extends State<ClientResultsScreen> {
                         ),
                       ),
                     ),
+                  if (matches.isNotEmpty &&
+                      reservation.quoteMatchesTotal > 0) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'Mostrando ${reservation.quoteMatches.length} de ${reservation.quoteMatchesTotal} aeronaves elegibles',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: .68),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (reservation.quoteMatchesHaveMore) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed:
+                          reservation.isLoadingMoreQuoteMatches
+                              ? null
+                              : reservation.loadMoreQuoteMatches,
+                      child:
+                          reservation.isLoadingMoreQuoteMatches
+                              ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                              : const Text('Ver más aeronaves'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -171,6 +210,52 @@ class _ClientResultsScreenState extends State<ClientResultsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openSortOptions() async {
+    final selected = await showModalBottomSheet<_ResultsSortCriterion>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: const Color(0xFF101C2D),
+      builder:
+          (sheetContext) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Ordenar resultados',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final criterion in _ResultsSortCriterion.values)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        criterion.label,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      trailing:
+                          criterion == _sortCriterion
+                              ? const Icon(
+                                Icons.check_rounded,
+                                color: Color(0xFFD8B15D),
+                              )
+                              : null,
+                      onTap: () => Navigator.pop(sheetContext, criterion),
+                    ),
+                ],
+              ),
+            ),
+          ),
+    );
+    if (selected != null && mounted) setState(() => _sortCriterion = selected);
   }
 
   Future<void> _createRequest(Map<String, dynamic> quote) async {
@@ -1866,27 +1951,47 @@ class _ResultsBrand extends StatelessWidget {
 }
 
 class _ResultsHeaderIcon extends StatelessWidget {
-  const _ResultsHeaderIcon({required this.icon, this.showIndicator = false});
+  const _ResultsHeaderIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.showIndicator = false,
+  });
 
   final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
   final bool showIndicator;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 40,
-      height: 40,
+      width: 48,
+      height: 48,
       child: Stack(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF101C2D),
-              border: Border.all(color: Colors.white.withValues(alpha: .10)),
+          Positioned.fill(
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: Tooltip(
+                  message: tooltip,
+                  child: Ink(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFF101C2D),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: .10),
+                      ),
+                    ),
+                    child: Icon(icon, color: Colors.white, size: 21),
+                  ),
+                ),
+              ),
             ),
-            child: Icon(icon, color: Colors.white, size: 19),
           ),
           if (showIndicator)
             const Positioned(

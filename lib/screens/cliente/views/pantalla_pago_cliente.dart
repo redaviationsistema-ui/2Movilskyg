@@ -783,7 +783,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         _openingReservationCheckout
             ? 'Abriendo Stripe Checkout...'
             : _showTripsShortcut
-            ? 'Ir a Tus vuelos'
+            ? 'Ir a Mis vuelos chárter'
             : _reservationRefunded
             ? 'Pago reembolsado'
             : _reservationContractPending
@@ -791,7 +791,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             : _reservationCheckoutNeedsRegeneration
             ? 'Generar nuevo enlace'
             : _reservationPaymentConfirmed
-            ? 'Ir a Tus vuelos'
+            ? 'Ir a Mis vuelos chárter'
             : widget.commercialAccessMode && _submitting
             ? 'Procesando...'
             : _reservationCheckoutAwaitingCompletion

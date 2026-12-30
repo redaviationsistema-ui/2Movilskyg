@@ -15,6 +15,27 @@ import 'package:red_sky/screens/cliente/views/pantalla_resultados_cliente.dart';
 import 'package:red_sky/widgets/maps/itinerary_airport_map.dart';
 
 void main() {
+  testWidgets('shows result count and the action to load more aircraft', (
+    tester,
+  ) async {
+    final reservation = _TestReservationProvider(apiClient: _workspaceApi());
+    final auth = _activeAuth();
+    _seedQuotedDraft(reservation);
+    reservation
+      ..quoteMatchesTotal = 13
+      ..quoteMatchesHaveMore = true
+      ..quoteMatchesNextOffset = 12;
+    addTearDown(reservation.dispose);
+    addTearDown(auth.dispose);
+
+    await tester.pumpWidget(_resultsHarness(reservation, auth));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mostrando 1 de 13 aeronaves elegibles'), findsOneWidget);
+    expect(find.text('Ver más aeronaves'), findsOneWidget);
+  });
+
   testWidgets(
     'catalog fits mobile widths and enlarged text on iOS and Android',
     (tester) async {

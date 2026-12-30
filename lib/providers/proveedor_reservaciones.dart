@@ -97,6 +97,11 @@ class ReservationProvider extends ChangeNotifier {
   bool isLoadingData = false;
   bool isLoadingWorkspace = false;
   bool isLoadingQuotePreview = false;
+  bool isLoadingMoreQuoteMatches = false;
+  bool quoteMatchesHaveMore = false;
+  int quoteMatchesTotal = 0;
+  int quoteMatchesNextOffset = 0;
+  int quoteMatchesPageLimit = 12;
   bool isOnline = true;
   String? syncMessage;
   String? workspaceMessage;
@@ -114,6 +119,7 @@ class ReservationProvider extends ChangeNotifier {
   Map<String, dynamic>? dashboardData;
   Map<String, dynamic>? selectedQuoteMatch;
   Map<String, dynamic>? _lastCreatedFlightRequestPayload;
+  Map<String, dynamic>? _lastQuotePreviewPayload;
   List<Map<String, dynamic>> _lastQuotedLegs = const [];
   int _lastQuotedPassengers = 1;
   String _lastQuotedTripTypeCode = 'one_way';
@@ -480,6 +486,9 @@ class ReservationProvider extends ChangeNotifier {
 
       final segmentCount = _completeQuoteRoutes().length;
       final previewPayload = _buildBackendFlightRequestPayload();
+      previewPayload['limit'] = quoteMatchesPageLimit;
+      previewPayload['offset'] = 0;
+      _lastQuotePreviewPayload = Map<String, dynamic>.from(previewPayload);
       _rememberQuotedSearch(previewPayload);
       assert(() {
         debugPrint('========================================');
@@ -527,6 +536,7 @@ class ReservationProvider extends ChangeNotifier {
         quoteMatches,
         primaryRoute.fromAirport,
       );
+      _applyQuotePagination(response, 0, quoteMatches.length);
 
       if (_enableClientQuoteLogs) {
         for (final match in quoteMatches) {
@@ -585,6 +595,130 @@ class ReservationProvider extends ChangeNotifier {
       isLoadingQuotePreview = false;
       notifyListeners();
     }
+  }
+
+  Future<void> refreshClientFlightRequest(String flightRequestId) async {
+    final id = flightRequestId.trim();
+    if (id.isEmpty || !_api.hasToken) return;
+
+    try {
+      final freshRequest = await _api.getClientFlightRequest(id);
+      applyClientFlightRequest(freshRequest);
+    } on ApiException catch (error) {
+      _workspaceDiagnostic(
+        'charter notification refresh failed status=${error.statusCode ?? 0}',
+      );
+    } catch (_) {
+      _workspaceDiagnostic('charter notification refresh failed');
+    }
+  }
+
+  void applyClientFlightRequest(Map<String, dynamic> freshRequest) {
+    final requestId =
+        (freshRequest['flight_request_id'] ?? freshRequest['id'])
+            ?.toString()
+            .trim();
+    if (requestId == null || requestId.isEmpty) return;
+    bool matchesRequest(Map<String, dynamic> row) {
+      final nested = _nestedMap(row['flight_request']);
+      final candidates = [
+        row['flight_request_id'],
+        row['request_id'],
+        nested['id'],
+        if (row['reservation_id'] == null) row['id'],
+      ];
+      return candidates.any(
+        (candidate) => candidate?.toString().trim() == requestId,
+      );
+    }
+
+    final index = flightRequests.indexWhere(matchesRequest);
+    if (index < 0) {
+      flightRequests = [freshRequest, ...flightRequests];
+    } else {
+      flightRequests[index] = {...flightRequests[index], ...freshRequest};
+    }
+    notifyListeners();
+  }
+
+  Future<void> loadMoreQuoteMatches() async {
+    if (isLoadingMoreQuoteMatches ||
+        !quoteMatchesHaveMore ||
+        _lastQuotePreviewPayload == null) {
+      return;
+    }
+
+    final requestedOffset = quoteMatchesNextOffset;
+    isLoadingMoreQuoteMatches = true;
+    notifyListeners();
+    try {
+      final segmentCount = _completeQuoteRoutes().length;
+      final response = await _api.previewClientQuotesPayload({
+        ..._lastQuotePreviewPayload!,
+        'limit': quoteMatchesPageLimit,
+        'offset': requestedOffset,
+      });
+      final primaryRoute = _completeQuoteRoutes().first;
+      final pageMatches = _filterMatchesForItinerary(
+        _normalizeMatches(response, segmentCount: segmentCount),
+        primaryRoute.fromAirport,
+      );
+      final seen =
+          quoteMatches
+              .map((match) => _quoteMatchAircraftId(match))
+              .where((id) => id.isNotEmpty)
+              .toSet();
+      final uniqueMatches =
+          pageMatches.where((match) {
+            final id = _quoteMatchAircraftId(match);
+            if (id.isEmpty || seen.contains(id)) return false;
+            seen.add(id);
+            return true;
+          }).toList();
+      quoteMatches = [...quoteMatches, ...uniqueMatches];
+      _applyQuotePagination(response, requestedOffset, pageMatches.length);
+    } on ApiException catch (error) {
+      quoteError = _quotePreviewErrorMessage(error);
+    } catch (error) {
+      quoteError = 'No fue posible cargar más aeronaves: $error';
+    } finally {
+      isLoadingMoreQuoteMatches = false;
+      notifyListeners();
+    }
+  }
+
+  void _applyQuotePagination(
+    Map<String, dynamic> response,
+    int fallbackOffset,
+    int pageLength,
+  ) {
+    final data = _nestedMap(response['data']);
+    final rawPagination = _nestedMap(
+      response['pagination'] ?? data['pagination'],
+    );
+    quoteMatchesTotal =
+        _asNumber(
+          rawPagination['total'],
+          (fallbackOffset + pageLength).toDouble(),
+        ).round();
+    quoteMatchesPageLimit =
+        _asNumber(
+          rawPagination['limit'],
+          quoteMatchesPageLimit.toDouble(),
+        ).round();
+    final rawNextOffset = rawPagination['next_offset'];
+    quoteMatchesHaveMore =
+        rawPagination['has_more'] == true && rawNextOffset != null;
+    quoteMatchesNextOffset =
+        rawNextOffset == null
+            ? fallbackOffset + pageLength
+            : _asNumber(rawNextOffset).round();
+  }
+
+  String _quoteMatchAircraftId(Map<String, dynamic> match) {
+    return (match['aircraft_id'] ?? match['aircraftId'] ?? '')
+        .toString()
+        .trim();
   }
 
   Future<Map<String, dynamic>> createFlightRequestForMatch(
@@ -3226,6 +3360,12 @@ class ReservationProvider extends ChangeNotifier {
   void _invalidateQuotePreview() {
     quoteMatches = [];
     selectedQuoteMatch = null;
+    _lastQuotePreviewPayload = null;
+    isLoadingMoreQuoteMatches = false;
+    quoteMatchesHaveMore = false;
+    quoteMatchesTotal = 0;
+    quoteMatchesNextOffset = 0;
+    quoteMatchesPageLimit = 12;
     quoteError = null;
     quoteEmptyMessage = null;
     quotePreviewState = QuotePreviewState.idle;

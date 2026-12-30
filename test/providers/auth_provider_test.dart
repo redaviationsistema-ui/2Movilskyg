@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:red_sky/core/auth/secure_session_storage.dart';
 import 'package:red_sky/core/cliente_api.dart';
 import 'package:red_sky/providers/proveedor_autenticacion.dart';
+import 'package:red_sky/services/push_notifications_client.dart';
 
 void main() {
   group('AuthProvider sign in', () {
@@ -103,19 +105,22 @@ void main() {
       expect(storage.token, isNull);
     });
 
-    test('missing token opens login without waiting for a redundant Keychain delete', () async {
-      final storage = _HangingDeleteSessionStorage();
-      final provider = AuthProvider(
-        api: _api((_) async => throw StateError('No API request expected')),
-        sessionStorage: storage,
-      );
+    test(
+      'missing token opens login without waiting for a redundant Keychain delete',
+      () async {
+        final storage = _HangingDeleteSessionStorage();
+        final provider = AuthProvider(
+          api: _api((_) async => throw StateError('No API request expected')),
+          sessionStorage: storage,
+        );
 
-      await provider.bootstrapSession().timeout(const Duration(seconds: 1));
+        await provider.bootstrapSession().timeout(const Duration(seconds: 1));
 
-      expect(provider.bootstrapState, SessionBootstrapState.signedOut);
-      expect(provider.isAuthenticated, isFalse);
-      expect(storage.deleteCalled, isFalse);
-    });
+        expect(provider.bootstrapState, SessionBootstrapState.signedOut);
+        expect(provider.isAuthenticated, isFalse);
+        expect(storage.deleteCalled, isFalse);
+      },
+    );
 
     test(
       'network failure preserves the persisted token and does not infer role',
@@ -148,6 +153,115 @@ void main() {
       expect(provider.isAuthenticated, isFalse);
       expect(storage.token, isNull);
     });
+  });
+
+  group('AuthProvider push device lifecycle', () {
+    test(
+      'logout revokes this installation and clears its local FCM token',
+      () async {
+        final storage = MemorySessionStorage('client-session');
+        final push = _FakePushNotificationsClient();
+        final api = _api((request) async {
+          if (request.url.path == '/api/v1/auth/me') {
+            return _json(200, _sessionPayload('client'));
+          }
+          if (request.url.path == '/api/v1/auth/logout') {
+            expect(request.headers['authorization'], 'Bearer client-session');
+            expect(jsonDecode(request.body), {
+              'device_uuid': 'installation-uuid',
+            });
+            return _json(200, {'success': true});
+          }
+          throw StateError('Unexpected request ${request.url.path}');
+        });
+        final provider = AuthProvider(
+          api: api,
+          sessionStorage: storage,
+          pushNotifications: push,
+        );
+
+        await provider.bootstrapSession();
+        await provider.signOut();
+
+        expect(provider.isAuthenticated, isFalse);
+        expect(storage.token, isNull);
+        expect(push.revocations, 0);
+        expect(push.localTokenClears, 1);
+        provider.dispose();
+      },
+    );
+
+    test(
+      'expired session attempts exact-device revocation and clears local token',
+      () async {
+        final storage = MemorySessionStorage('expired-session');
+        final push = _FakePushNotificationsClient();
+        final provider = AuthProvider(
+          api: _api((_) async => _json(401, {'message': 'Unauthenticated.'})),
+          sessionStorage: storage,
+          pushNotifications: push,
+        );
+
+        await provider.bootstrapSession();
+
+        expect(provider.bootstrapState, SessionBootstrapState.signedOut);
+        expect(storage.token, isNull);
+        expect(push.revocations, 1);
+        expect(push.localTokenClears, 1);
+        provider.dispose();
+      },
+    );
+
+    test(
+      'changing account ends the previous installation binding before syncing the new account',
+      () async {
+        final storage = MemorySessionStorage('old-session');
+        final push = _FakePushNotificationsClient();
+        final paths = <String>[];
+        final api = _api((request) async {
+          paths.add(request.url.path);
+          if (request.url.path == '/api/v1/auth/me') {
+            return _json(200, _sessionPayload('client'));
+          }
+          if (request.url.path == '/api/v1/auth/login') {
+            return _json(200, {
+              ..._sessionPayload('client'),
+              'token': 'new-session',
+              'user': {
+                ...(_sessionPayload('client')['user'] as Map<String, dynamic>),
+                'id': 8,
+              },
+            });
+          }
+          if (request.url.path == '/api/v1/auth/logout') {
+            expect(request.headers['authorization'], 'Bearer old-session');
+            expect(jsonDecode(request.body), {
+              'device_uuid': 'installation-uuid',
+            });
+            return _json(200, {'success': true});
+          }
+          throw StateError('Unexpected request ${request.url.path}');
+        });
+        final provider = AuthProvider(
+          api: api,
+          sessionStorage: storage,
+          pushNotifications: push,
+        );
+
+        await provider.bootstrapSession();
+        await provider.signIn(email: 'new@example.test', password: 'pw');
+
+        expect(
+          paths.indexOf('/api/v1/auth/login'),
+          lessThan(paths.indexOf('/api/v1/auth/logout')),
+        );
+        expect(storage.token, 'new-session');
+        expect(provider.user?.id, '8');
+        expect(push.localTokenClears, 1);
+        expect(push.syncCalls, 2);
+        provider.dispose();
+      },
+    );
   });
 
   group('AuthProvider registerClient', () {
@@ -425,4 +539,36 @@ class _HangingDeleteSessionStorage implements SessionStorage {
     deleteCalled = true;
     return Completer<void>().future;
   }
+}
+
+class _FakePushNotificationsClient implements PushNotificationsClient {
+  int syncCalls = 0;
+  int revocations = 0;
+  int localTokenClears = 0;
+
+  @override
+  Future<AuthorizationStatus> authorizationStatus() async =>
+      AuthorizationStatus.authorized;
+
+  @override
+  Future<bool> requestPermissionContextually() async => true;
+
+  @override
+  Future<void> syncAuthenticatedDevice() async {
+    syncCalls++;
+  }
+
+  @override
+  Future<bool> revokeAuthenticatedDevice() async {
+    revocations++;
+    return true;
+  }
+
+  @override
+  Future<void> clearLocalToken() async {
+    localTokenClears++;
+  }
+
+  @override
+  Future<String> deviceUuid() async => 'installation-uuid';
 }

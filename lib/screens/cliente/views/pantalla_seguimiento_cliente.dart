@@ -41,6 +41,7 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
   Object? _error;
   String? _refreshMessage;
   bool _loading = true;
+  bool _showAllHistory = false;
   String? _activeOperationId;
   int _requestVersion = 0;
 
@@ -64,6 +65,7 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
     _error = null;
     _refreshMessage = null;
     _loading = true;
+    _showAllHistory = false;
     _startRefreshTimer();
     _load();
   }
@@ -165,6 +167,10 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
               tracking,
               visibleEvents: events,
             );
+    final groups = groupConsecutiveTrackingEvents(events);
+    final visibleGroups =
+        _showAllHistory ? groups : groups.take(3).toList(growable: false);
+    final hasHistoryOverflow = groups.length > 3;
     final contextMatches = _matchesOperation(
       widget.flightRequest,
       widget.operationId,
@@ -192,12 +198,12 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
         iconTheme: const IconThemeData(color: Colors.white),
         elevation: 0,
         toolbarHeight:
-            MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 124 : 76,
+            MediaQuery.textScalerOf(context).scale(1) > 1.4 ? 88 : 64,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Seguimiento operacional',
+              'Mi vuelo',
               maxLines: 2,
               style: TextStyle(
                 color: Color.fromARGB(255, 243, 243, 243),
@@ -219,9 +225,7 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
       ),
       body:
           _loading && tracking == null
-              ? const Center(
-                child: CircularProgressIndicator(color: _trackingGold),
-              )
+              ? const _TrackingLoading()
               : _error != null && tracking == null
               ? _TrackingError(
                 onRetry: _load,
@@ -247,8 +251,9 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: BouncingScrollPhysics(),
                     ),
-                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-                    itemCount: events.length + 2,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                    itemCount:
+                        1 + visibleGroups.length + (hasHistoryOverflow ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (index == 0) {
                         return Column(
@@ -256,9 +261,12 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
                           children: [
                             if (_refreshMessage != null) ...[
                               _TrackingWarning(message: _refreshMessage!),
-                              TextButton(
-                                onPressed: () => _load(refresh: true),
-                                child: const Text('Reintentar'),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: () => _load(refresh: true),
+                                  child: const Text('Reintentar'),
+                                ),
                               ),
                             ],
                             if (status != null)
@@ -269,20 +277,40 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
                                         ? widget.aircraftImageUrl
                                         : '',
                               ),
+                            if (status != null) ...[
+                              const SizedBox(height: 12),
+                              _TrackingProgress(
+                                stage: trackingProgressStage(
+                                  tracking!,
+                                  visibleEvents: events,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                             _TrackingFlightSummary(
                               request: flightRequest,
                               aircraftName: aircraftName,
                             ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 18),
-                              child: Text(
-                                'ACTUALIZACIONES DEL VUELO',
-                                style: _trackingEyebrow,
+                            const SizedBox(height: 18),
+                            const Text(
+                              'ACTIVIDAD DEL VUELO',
+                              style: TextStyle(
+                                color: _trackingWhite,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
+                            const SizedBox(height: 8),
                             if (events.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.only(bottom: 20),
+                              Container(
+                                width: double.infinity,
+                                padding: EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: _trackingCard,
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(16),
+                                  ),
+                                ),
                                 child: Text(
                                   'Todavía no hay actualizaciones operativas disponibles.',
                                   style: TextStyle(color: _trackingMuted),
@@ -291,12 +319,40 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
                           ],
                         );
                       }
-                      if (index == events.length + 1) {
-                        return _TrackingNextStep(status: status);
+                      final groupIndex = index - 1;
+                      if (groupIndex == visibleGroups.length &&
+                          hasHistoryOverflow) {
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed:
+                                () => setState(
+                                  () => _showAllHistory = !_showAllHistory,
+                                ),
+                            icon: Icon(
+                              _showAllHistory
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                            ),
+                            label: Text(
+                              _showAllHistory
+                                  ? 'Mostrar menos'
+                                  : 'Ver todo el historial',
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: _trackingGold,
+                              minimumSize: const Size(48, 48),
+                            ),
+                          ),
+                        );
                       }
-                      return _TimelineEvent(
-                        event: events[index - 1],
-                        isLast: index == events.length,
+                      return _TimelineEventGroup(
+                        group: visibleGroups[groupIndex],
+                        isLast: groupIndex == visibleGroups.length - 1,
+                        previousStatus:
+                            groupIndex > 0
+                                ? visibleGroups[groupIndex - 1].latest.status
+                                : null,
                       );
                     },
                   ),
@@ -304,6 +360,41 @@ class _ClientTrackingScreenState extends State<ClientTrackingScreen>
               ),
     );
   }
+}
+
+class _TrackingLoading extends StatelessWidget {
+  const _TrackingLoading();
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+      children: const [
+        _SkeletonBlock(height: 150, radius: 16),
+        SizedBox(height: 12),
+        _SkeletonBlock(height: 112, radius: 16),
+        SizedBox(height: 12),
+        _SkeletonBlock(height: 210, radius: 16),
+      ],
+    ),
+  );
+}
+
+class _SkeletonBlock extends StatelessWidget {
+  const _SkeletonBlock({required this.height, required this.radius});
+  final double height;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: height,
+    decoration: BoxDecoration(
+      color: _trackingCard,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: const Color(0x12FFFFFF)),
+    ),
+  );
 }
 
 class _TrackingError extends StatelessWidget {
@@ -372,14 +463,14 @@ class _TrackingHero extends StatelessWidget {
   final String imageUrl;
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(16),
     child: Stack(
       children: [
         const Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [Color(0xFF172D42), _trackingBg],
+                colors: [Color(0xFF20364A), _trackingCard],
               ),
             ),
           ),
@@ -398,19 +489,19 @@ class _TrackingHero extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topRight,
                 end: Alignment.bottomLeft,
-                colors: [Color(0x66071321), Color(0xF5071321)],
+                colors: [Color(0x55203145), Color(0xE6142536)],
               ),
             ),
           ),
         ),
         Container(
-          constraints: const BoxConstraints(minHeight: 200),
-          padding: const EdgeInsets.all(18),
+          constraints: const BoxConstraints(minHeight: 150),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('ESTADO ACTUAL', style: _trackingEyebrow),
-              const SizedBox(height: 20),
+              const SizedBox(height: 10),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -424,7 +515,7 @@ class _TrackingHero extends StatelessWidget {
                       status.title,
                       style: const TextStyle(
                         color: _trackingWhite,
-                        fontSize: 25,
+                        fontSize: 22,
                         fontWeight: FontWeight.w700,
                         height: 1.12,
                       ),
@@ -432,16 +523,111 @@ class _TrackingHero extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Text(
-                status.description,
+                status.title == 'Listo para operar'
+                    ? 'Liberación operativa confirmada. Pendiente de despegue'
+                    : status.description,
                 style: const TextStyle(
-                  color: Color(0xFFD7E0E8),
+                  color: _trackingMuted,
                   fontSize: 13,
                   height: 1.4,
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _TrackingProgress extends StatelessWidget {
+  const _TrackingProgress({required this.stage});
+  final int? stage;
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['Liberado', 'Embarque', 'En vuelo', 'Llegada'];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      decoration: BoxDecoration(
+        color: _trackingCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _trackingBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('PROGRESO DEL VUELO', style: _trackingEyebrow),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < labels.length; i++) ...[
+                _TrackingStep(
+                  label: labels[i],
+                  completed: stage != null && i < stage!,
+                  active: stage == i,
+                ),
+                if (i < labels.length - 1)
+                  Expanded(
+                    child: Container(
+                      height: 1,
+                      margin: const EdgeInsets.only(
+                        left: 5,
+                        right: 5,
+                        bottom: 17,
+                      ),
+                      color:
+                          stage != null && stage! > i
+                              ? _trackingGold
+                              : _trackingBorder,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrackingStep extends StatelessWidget {
+  const _TrackingStep({
+    required this.label,
+    required this.completed,
+    required this.active,
+  });
+  final String label;
+  final bool completed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 50,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          completed
+              ? Icons.check_circle
+              : active
+              ? Icons.radio_button_checked
+              : Icons.circle_outlined,
+          color: completed || active ? _trackingGold : _trackingMuted,
+          size: 20,
+        ),
+        const SizedBox(height: 7),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          softWrap: true,
+          style: TextStyle(
+            color: completed || active ? _trackingWhite : _trackingMuted,
+            fontSize: 10,
+            fontWeight: completed || active ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ],
@@ -456,6 +642,7 @@ class _TrackingFlightSummary extends StatelessWidget {
   });
   final Map<String, dynamic>? request;
   final String aircraftName;
+
   @override
   Widget build(BuildContext context) {
     final data = request ?? const <String, dynamic>{};
@@ -463,26 +650,33 @@ class _TrackingFlightSummary extends StatelessWidget {
     final first = legs.firstOrNull;
     final origin =
         first?.origin.code ??
-        _textField(data, ['origin', 'source_origin', 'from']);
+        _textField(data, ['origin_icao', 'origin', 'source_origin', 'from']);
     final destination =
         first?.destination.code ??
-        _textField(data, ['destination', 'source_destination', 'to']);
+        _textField(data, [
+          'destination_icao',
+          'destination',
+          'source_destination',
+          'to',
+        ]);
+    final originCity = first?.origin.city ?? _textField(data, ['origin_city']);
+    final destinationCity =
+        first?.destination.city ?? _textField(data, ['destination_city']);
     final departure =
         first?.departureAt ??
-        (first == null
-            ? DateTime.tryParse(
-              _textField(data, [
-                'departure_datetime',
-                'departure_at',
-                'start_datetime',
-              ]),
-            )
-            : null);
+        DateTime.tryParse(
+          _textField(data, [
+            'departure_datetime',
+            'departure_at',
+            'start_datetime',
+          ]),
+        );
     final passengers = _textField(data, [
       'passengers',
       'passenger_count',
       'pax',
     ]);
+    final passengerCount = int.tryParse(passengers);
     final model =
         aircraftName.isNotEmpty
             ? aircraftName
@@ -491,46 +685,57 @@ class _TrackingFlightSummary extends StatelessWidget {
               'aircraft_model',
               'aircraft_name',
             ]);
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 20),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0x1FFFFFFF))),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _trackingCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _trackingBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (legs.length > 1) ...[
-            Text(
-              'PRIMER TRAMO · ${legs.length} TRAMOS',
-              style: _trackingEyebrow,
-            ),
-            const SizedBox(height: 12),
-          ],
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'ITINERARIO',
+                  style: TextStyle(
+                    color: _trackingWhite,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (legs.isNotEmpty)
+                Text(
+                  '${legs.length} ${legs.length == 1 ? 'tramo' : 'tramos'}',
+                  style: const TextStyle(color: _trackingMuted, fontSize: 12),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
           if (origin.isNotEmpty || destination.isNotEmpty)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: _TrackingAirport(
-                    code: origin,
-                    city:
-                        first?.origin.city ?? _textField(data, ['origin_city']),
-                  ),
+                  child: _TrackingAirport(code: origin, city: originCity),
                 ),
                 const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   child: Icon(
-                    Icons.flight_takeoff,
+                    Icons.flight_rounded,
                     color: _trackingGold,
-                    size: 22,
+                    size: 20,
                   ),
                 ),
                 Expanded(
                   child: _TrackingAirport(
                     code: destination,
-                    city:
-                        first?.destination.city ??
-                        _textField(data, ['destination_city']),
+                    city: destinationCity,
                     alignRight: true,
                   ),
                 ),
@@ -539,64 +744,102 @@ class _TrackingFlightSummary extends StatelessWidget {
           else
             const Text(
               'Información del itinerario por confirmar.',
-              style: TextStyle(color: _trackingMuted),
+              style: TextStyle(color: _trackingMuted, fontSize: 13),
             ),
           const SizedBox(height: 16),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: [
+              _TrackingFact(
+                icon: Icons.schedule_rounded,
+                label: 'SALIDA',
+                value:
+                    departure == null ? 'Por confirmar' : _dateLabel(departure),
+              ),
+              _TrackingFact(
+                icon: Icons.people_outline_rounded,
+                label: 'PASAJEROS',
+                value:
+                    passengerCount != null && passengerCount > 0
+                        ? '$passengerCount pax'
+                        : 'Por confirmar',
+              ),
+              _TrackingFact(
+                icon: Icons.flight_outlined,
+                label: 'AERONAVE',
+                value: model.isEmpty ? 'Por confirmar' : model,
+              ),
+              if (legs.isNotEmpty)
                 _TrackingFact(
-                  icon: Icons.schedule,
-                  label: 'SALIDA',
-                  value:
-                      departure == null
-                          ? 'Por confirmar'
-                          : _dateLabel(departure),
+                  icon: Icons.alt_route_rounded,
+                  label: 'TRAMOS',
+                  value: '${legs.length}',
                 ),
-                _TrackingFact(
-                  icon: Icons.people_outline,
-                  label: 'PASAJEROS',
-                  value:
-                      int.tryParse(passengers) != null &&
-                              int.parse(passengers) > 0
-                          ? '$passengers pax'
-                          : 'Por confirmar',
-                ),
-                _TrackingFact(
-                  icon: Icons.flight_outlined,
-                  label: 'AERONAVE',
-                  value: model.isEmpty ? 'Por confirmar' : model,
-                ),
-              ],
-            ),
+            ],
           ),
           if (legs.length > 1)
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 4),
               shape: const Border(),
               collapsedShape: const Border(),
+              minTileHeight: 48,
               iconColor: _trackingGold,
               collapsedIconColor: _trackingGold,
               title: const Text(
                 'Ver itinerario completo',
-                style: TextStyle(color: _trackingMuted, fontSize: 12),
+                style: TextStyle(color: _trackingMuted, fontSize: 13),
               ),
               children: [
-                for (var index = 0; index < legs.length; index++)
+                for (var index = 1; index < legs.length; index++)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '${'${index + 1}'.padLeft(2, '0')} · ${legs[index].origin.code} → ${legs[index].destination.code}\n${legs[index].departureAt == null ? 'Salida por confirmar' : _dateLabel(legs[index].departureAt!)}',
-                        style: const TextStyle(
-                          color: _trackingWhite,
-                          fontSize: 12,
-                          height: 1.5,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${index + 1}'.padLeft(2, '0'),
+                          style: const TextStyle(
+                            color: _trackingGold,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${legs[index].origin.code} → ${legs[index].destination.code}',
+                                style: const TextStyle(
+                                  color: _trackingWhite,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (legs[index].origin.city.isNotEmpty ||
+                                  legs[index].destination.city.isNotEmpty)
+                                Text(
+                                  '${legs[index].origin.city} · ${legs[index].destination.city}',
+                                  style: const TextStyle(
+                                    color: _trackingMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              Text(
+                                legs[index].departureAt == null
+                                    ? 'Salida por confirmar'
+                                    : _dateLabel(legs[index].departureAt!),
+                                style: const TextStyle(
+                                  color: _trackingMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -625,12 +868,17 @@ class _TrackingAirport extends StatelessWidget {
         code.isEmpty ? 'Por confirmar' : code,
         style: const TextStyle(
           color: _trackingWhite,
-          fontSize: 24,
+          fontSize: 20,
           fontWeight: FontWeight.w700,
         ),
       ),
       if (city.isNotEmpty)
-        Text(city, style: const TextStyle(color: _trackingMuted, fontSize: 12)),
+        Text(
+          city,
+          maxLines: 2,
+          textAlign: alignRight ? TextAlign.right : TextAlign.left,
+          style: const TextStyle(color: _trackingMuted, fontSize: 12),
+        ),
     ],
   );
 }
@@ -645,151 +893,223 @@ class _TrackingFact extends StatelessWidget {
   final String label;
   final String value;
   @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(maxWidth: 250),
-    margin: const EdgeInsets.only(right: 16),
-    padding: const EdgeInsets.only(right: 16),
-    decoration: const BoxDecoration(
-      border: Border(right: BorderSide(color: Color(0x1FFFFFFF))),
-    ),
-    child: Column(
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 220),
+    child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: _trackingGold, size: 14),
-            const SizedBox(width: 5),
-            Flexible(child: Text(label, style: _trackingEyebrow)),
-          ],
-        ),
-        const SizedBox(height: 5),
-        Text(
-          value,
-          style: const TextStyle(color: _trackingWhite, fontSize: 12),
+        Icon(icon, color: _trackingGold, size: 16),
+        const SizedBox(width: 7),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: _trackingEyebrow),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                softWrap: true,
+                style: const TextStyle(color: _trackingWhite, fontSize: 12),
+              ),
+            ],
+          ),
         ),
       ],
     ),
   );
 }
 
-class _TimelineEvent extends StatelessWidget {
-  const _TimelineEvent({required this.event, required this.isLast});
-  final ClientOperationTimelineEvent event;
+class _TimelineEventGroup extends StatelessWidget {
+  const _TimelineEventGroup({
+    required this.group,
+    required this.isLast,
+    required this.previousStatus,
+  });
+  final TrackingEventGroup group;
   final bool isLast;
+  final String? previousStatus;
+
   @override
   Widget build(BuildContext context) {
-    final label = trackingEventLabel(event);
-    final description = trackingEventDescription(event);
-    final confirmed = const [
-      'Listo para operar',
-      'Confirmado',
-      'Aeronave confirmada',
-      'Tripulación confirmada',
-      'Finalizado',
-      'Completado',
-    ].contains(label);
-    final color = confirmed ? _trackingGold : _trackingMuted;
+    final event = group.latest;
+    final status = event.status.trim().toLowerCase();
+    final changed =
+        previousStatus == null ||
+        previousStatus!.trim().toLowerCase() != status;
+    final dotColor = changed ? _trackingGold : _trackingMuted;
+    final description = _activityDescription(event);
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Column(
-            children: [
-              Icon(
-                confirmed ? Icons.check_circle_outline : Icons.circle_outlined,
-                size: 17,
-                color: color,
-              ),
-              if (!isLast)
-                Container(
-                  width: 1,
-                  height: 72,
-                  margin: const EdgeInsets.only(top: 6),
-                  color: const Color(0x26FFFFFF),
-                ),
-            ],
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (event.createdAt != null)
-                  Text(
-                    _dateLabel(event.createdAt!),
-                    style: const TextStyle(color: _trackingMuted, fontSize: 11),
-                  ),
-                const SizedBox(height: 5),
-                Text(
-                  trackingEventTitle(event),
-                  style: const TextStyle(
-                    color: _trackingWhite,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                ),
-                if (description.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    description,
-                    style: const TextStyle(
-                      color: _trackingMuted,
-                      height: 1.4,
-                      fontSize: 12,
+      padding: const EdgeInsets.only(bottom: 8),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 18,
+              child: Column(
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    margin: const EdgeInsets.only(top: 5),
+                    decoration: BoxDecoration(
+                      color: changed ? dotColor : Colors.transparent,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: dotColor, width: 1.5),
                     ),
                   ),
+                  if (!isLast)
+                    Expanded(
+                      child: Container(
+                        width: 1,
+                        margin: const EdgeInsets.only(top: 5),
+                        color: _trackingBorder,
+                      ),
+                    ),
                 ],
-                const SizedBox(height: 8),
-                Text(
-                  'Estado de la actualización: $label',
-                  style: TextStyle(color: color, fontSize: 11),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(12, 11, 10, 10),
+                decoration: BoxDecoration(
+                  color: _trackingCard,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _trackingBorder),
                 ),
-              ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (event.createdAt != null)
+                      Text(
+                        _dateLabel(event.createdAt!),
+                        style: const TextStyle(
+                          color: _trackingMuted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    const SizedBox(height: 4),
+                    Text(
+                      trackingEventTitle(event),
+                      style: const TextStyle(
+                        color: _trackingWhite,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        description,
+                        style: const TextStyle(
+                          color: _trackingMuted,
+                          height: 1.35,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    if (group.count > 1) ...[
+                      const SizedBox(height: 2),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: const EdgeInsets.only(bottom: 4),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        minTileHeight: 44,
+                        iconColor: _trackingGold,
+                        collapsedIconColor: _trackingGold,
+                        title: Text(
+                          '${group.count} actualizaciones similares',
+                          style: const TextStyle(
+                            color: _trackingGold,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        children: [
+                          for (final original in group.events)
+                            _OriginalTrackingEvent(event: original),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OriginalTrackingEvent extends StatelessWidget {
+  const _OriginalTrackingEvent({required this.event});
+  final ClientOperationTimelineEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final description = _activityDescription(event);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _trackingBorder)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (event.createdAt != null)
+            Text(
+              _dateLabel(event.createdAt!),
+              style: const TextStyle(color: _trackingMuted, fontSize: 11),
+            ),
+          Text(
+            trackingEventTitle(event),
+            style: const TextStyle(
+              color: _trackingWhite,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
             ),
           ),
+          if (description.isNotEmpty)
+            Text(
+              description,
+              style: const TextStyle(
+                color: _trackingMuted,
+                fontSize: 11,
+                height: 1.35,
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _TrackingNextStep extends StatelessWidget {
-  const _TrackingNextStep({required this.status});
-  final TrackingStatusPresentation? status;
-  @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(top: 8),
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: const Color(0xFF102235),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0x55D6B477)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Icon(Icons.info_outline, color: _trackingGold, size: 22),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('PRÓXIMO PASO', style: _trackingEyebrow),
-              const SizedBox(height: 8),
-              Text(
-                status?.nextDescription ??
-                    'Nuestro equipo compartirá la próxima actualización cuando esté disponible.',
-                style: const TextStyle(color: _trackingMuted, height: 1.4),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
+String _activityDescription(ClientOperationTimelineEvent event) => event
+    .description
+    .split('|')
+    .map((part) => part.trim())
+    .where((part) {
+      final colon = part.indexOf(':');
+      if (colon < 0) return part.isNotEmpty;
+      final key = part.substring(0, colon).trim().toLowerCase();
+      return key != 'estado' && key != 'workflow' && key != 'aeronave';
+    })
+    .map((part) {
+      final colon = part.indexOf(':');
+      if (colon < 0) return part;
+      return '${part.substring(0, colon).trim()}: ${part.substring(colon + 1).trim()}';
+    })
+    .where((part) => part.isNotEmpty)
+    .join(' · ');
 
 // Kept for the existing Flight Brief drawer; the same conservative vocabulary
 // is used on both entry points without changing the backend's status codes.
@@ -843,10 +1163,12 @@ String _textField(Map<String, dynamic> data, List<String> fields) {
 
 String _dateLabel(DateTime value) =>
     DateFormat('dd MMM yyyy · HH:mm', 'es_MX').format(value.toLocal());
-const _trackingBg = Color(0xFF071321);
-const _trackingGold = Color(0xFFD6B477);
+const _trackingBg = Color(0xFF0B1624);
+const _trackingCard = Color(0xFF142535);
+const _trackingGold = Color(0xFFC8AE76);
 const _trackingWhite = Color(0xFFF5F7FA);
-const _trackingMuted = Color(0xFFA6B5C5);
+const _trackingMuted = Color(0xFF94A3B8);
+const _trackingBorder = Color(0xFF243648);
 const _trackingEyebrow = TextStyle(
   color: _trackingMuted,
   fontSize: 10,

@@ -8,6 +8,7 @@ import '../../../core/acceso_comercial_cliente.dart';
 import '../../../core/client_workflow_status.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
+import '../widgets/push_notification_settings_card.dart';
 
 class ClientLiveProfileScreen extends StatefulWidget {
   const ClientLiveProfileScreen({
@@ -118,6 +119,8 @@ class _ClientLiveProfileScreenState extends State<ClientLiveProfileScreen> {
                   statusLabel: membershipStatusLabel,
                 ),
               ),
+              const SizedBox(height: 14),
+              const PushNotificationSettingsCard(),
               const SizedBox(height: 20),
               const _ProfileReveal(order: 2, child: _SectionTitle('Resumen')),
               const SizedBox(height: 10),

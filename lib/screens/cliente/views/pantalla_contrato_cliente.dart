@@ -655,11 +655,13 @@ class _ClientContractScreenState extends State<ClientContractScreen>
 
   Future<void> _refreshContractStatus() async {
     final reservationId = _reservationId(widget.request);
-    final contractId =
-        _externalContractId.isNotEmpty
-            ? _externalContractId
-            : _contractEntityId(widget.request);
-    if (reservationId.isEmpty && contractId.isEmpty) return;
+    final contractId = _externalContractId.trim();
+    final flightRequestId = _flightRequestId(widget.request);
+    if (reservationId.isEmpty &&
+        flightRequestId.isEmpty &&
+        contractId.isEmpty) {
+      return;
+    }
     final epoch = ++_contractRequestEpoch;
     final aborter = _beginContractRequest();
     if (mounted) setState(() => _externalSigning = true);
@@ -672,6 +674,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
               )
               : await ApiClient.instance.getClientContract(
                 reservationId: reservationId,
+                flightRequestId: flightRequestId,
                 abortTrigger: aborter.future,
               );
       if (!mounted || epoch != _contractRequestEpoch) return;
@@ -680,6 +683,10 @@ class _ClientContractScreenState extends State<ClientContractScreen>
           _nestedMap(payload['contract']).isNotEmpty
               ? _nestedMap(payload['contract'])
               : _nestedMap(data['contract']);
+      final resolvedContractId = _firstText(contract, const [
+        'id',
+        'contract_id',
+      ]);
       final frontend =
           _nestedMap(payload['frontend_state']).isNotEmpty
               ? _nestedMap(payload['frontend_state'])
@@ -693,6 +700,9 @@ class _ClientContractScreenState extends State<ClientContractScreen>
               .trim()
               .toLowerCase();
       setState(() {
+        if (resolvedContractId.isNotEmpty) {
+          _externalContractId = resolvedContractId;
+        }
         _verifiedContractStatus = status;
         _signedPdfAvailable =
             frontend['signed_pdf_url'] != null ||
@@ -867,16 +877,29 @@ class _ClientContractScreenState extends State<ClientContractScreen>
         _processAircraftAvailabilityConflict(error);
         return;
       }
+      final httpStatus = error.statusCode;
+      debugPrint(
+        '[Charter DocuSign] preparation failed '
+        'status=${httpStatus ?? 'network'}',
+      );
       if (!mounted) return;
       setState(() {
         _showAvailabilityAlternatives = false;
-        _submitMessage = error.message;
+        _submitMessage =
+            httpStatus == null
+                ? 'No fue posible preparar DocuSign. Verifica tu conexión e inténtalo nuevamente.'
+                : 'Error de DocuSign (HTTP $httpStatus). ${error.message}';
       });
     } catch (error) {
+      debugPrint(
+        '[Charter DocuSign] unexpected preparation error '
+        'type=${error.runtimeType}',
+      );
       if (!mounted) return;
       setState(() {
         _showAvailabilityAlternatives = false;
-        _submitMessage = 'No fue posible preparar DocuSign: $error';
+        _submitMessage =
+            'No fue posible preparar DocuSign. Inténtalo nuevamente.';
       });
     } finally {
       if (mounted) setState(() => _externalSigning = false);
@@ -1063,12 +1086,29 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     required String reservationId,
     required String flightRequestId,
   }) async {
+    final existingReservationId = reservationId.trim();
+    if (existingReservationId.isNotEmpty) return existingReservationId;
+
     final normalizedFlightRequestId = flightRequestId.trim();
-    final resolvedReservationId = await ApiClient.instance
-        .ensureClientReservation(
-          flightRequestId: normalizedFlightRequestId,
-          existingReservationId: reservationId,
-        );
+    if (normalizedFlightRequestId.isEmpty) {
+      throw const ApiException(
+        'No se encontró una reservación Chárter asociada a esta solicitud.',
+      );
+    }
+
+    final flightRequest = await ApiClient.instance.getClientFlightRequest(
+      normalizedFlightRequestId,
+    );
+    final reservation = _nestedMap(flightRequest['reservation']);
+    final resolvedReservationId = _firstNonEmpty([
+      flightRequest['reservation_id']?.toString() ?? '',
+      reservation['id']?.toString() ?? '',
+    ]);
+    if (resolvedReservationId.isEmpty) {
+      throw const ApiException(
+        'La solicitud Chárter todavía no tiene una reservación asociada.',
+      );
+    }
     request['reservation_id'] = resolvedReservationId;
     request['booking_id'] = resolvedReservationId;
     return resolvedReservationId;

@@ -25,7 +25,7 @@ void main() {
 
     expect(find.text('Inicio'), findsOneWidget);
     expect(find.text('Empty Legs'), findsOneWidget);
-    expect(find.text('Reservas'), findsOneWidget);
+    expect(find.text('Chárter'), findsOneWidget);
     expect(find.text('Perfil'), findsOneWidget);
     expect(find.byIcon(Icons.home_outlined), findsOneWidget);
     expect(find.byIcon(Icons.confirmation_number_outlined), findsOneWidget);
@@ -48,7 +48,7 @@ void main() {
 
     await tester.tap(find.text('Empty Legs'));
     expect(selected, 1);
-    await tester.tap(find.text('Reservas'));
+    await tester.tap(find.text('Chárter'));
     expect(selected, 2);
     expect(tester.takeException(), isNull);
   });

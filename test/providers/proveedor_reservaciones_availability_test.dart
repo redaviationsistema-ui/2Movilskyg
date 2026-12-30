@@ -10,6 +10,79 @@ import 'package:red_sky/providers/proveedor_reservaciones.dart';
 void main() {
   group('ReservationProvider availability normalization', () {
     test(
+      'loads the next quote page and merges aircraft without duplicates',
+      () async {
+        var requestCount = 0;
+        final provider = ReservationProvider(
+          apiClient: _api((request) async {
+            requestCount++;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['limit'], 12);
+            if (requestCount == 1) {
+              expect(body['offset'], 0);
+              return _json(200, {
+                'matches': [
+                  {'id': 'first', 'aircraft_id': 11, 'aircraft_name': 'First'},
+                  {
+                    'id': 'second',
+                    'aircraft_id': 12,
+                    'aircraft_name': 'Second',
+                  },
+                ],
+                'pagination': {
+                  'total': 14,
+                  'limit': 12,
+                  'offset': 0,
+                  'has_more': true,
+                  'next_offset': 12,
+                },
+              });
+            }
+
+            expect(body['offset'], 12);
+            return _json(200, {
+              'matches': [
+                {
+                  'id': 'duplicate',
+                  'aircraft_id': 12,
+                  'aircraft_name': 'Second',
+                },
+                {
+                  'id': 'piper',
+                  'aircraft_id': 275,
+                  'aircraft_name': 'PIPER M500',
+                },
+              ],
+              'pagination': {
+                'total': 14,
+                'limit': 12,
+                'offset': 12,
+                'has_more': false,
+                'next_offset': null,
+              },
+            });
+          }),
+        );
+        addTearDown(provider.dispose);
+        _seedValidQuoteRequest(provider);
+
+        expect(await provider.previewCurrentSelection(), isTrue);
+        expect(provider.quoteMatchesHaveMore, isTrue);
+        await provider.loadMoreQuoteMatches();
+
+        expect(requestCount, 2);
+        expect(provider.quoteMatches.map((match) => match['aircraft_id']), [
+          11,
+          12,
+          275,
+        ]);
+        expect(provider.quoteMatchesTotal, 14);
+        expect(provider.quoteMatchesHaveMore, isFalse);
+        expect(provider.isLoadingMoreQuoteMatches, isFalse);
+      },
+    );
+
+    test(
       'preserves boolean and nullable availability fields from backend matches',
       () async {
         final provider = ReservationProvider(

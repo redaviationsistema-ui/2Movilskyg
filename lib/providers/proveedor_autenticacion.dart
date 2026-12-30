@@ -7,7 +7,7 @@ import '../core/auth/secure_session_storage.dart';
 import '../core/auth/session_cleanup_registry.dart';
 import '../core/cliente_api.dart';
 import '../core/config/app_environment.dart';
-import '../services/servicio_notificaciones.dart';
+import '../services/push_notifications_client.dart';
 
 enum AppUserRole { client, operator, admin, crew, unknown }
 
@@ -20,14 +20,20 @@ enum SessionBootstrapState {
 }
 
 class AuthProvider extends ChangeNotifier {
-  AuthProvider({ApiClient? api, SessionStorage? sessionStorage})
-    : _api = api ?? ApiClient.instance,
-      _sessionStorage = sessionStorage ?? SecureSessionStorage() {
+  AuthProvider({
+    ApiClient? api,
+    SessionStorage? sessionStorage,
+    PushNotificationsClient? pushNotifications,
+  }) : _api = api ?? ApiClient.instance,
+       _sessionStorage = sessionStorage ?? SecureSessionStorage(),
+       _pushNotifications =
+           pushNotifications ?? const FirebasePushNotificationsClient() {
     _api.setUnauthorizedHandler(_expireSession);
   }
 
   final ApiClient _api;
   final SessionStorage _sessionStorage;
+  final PushNotificationsClient _pushNotifications;
 
   BackendUser? _user;
   Map<String, dynamic>? _accessData;
@@ -39,7 +45,7 @@ class AuthProvider extends ChangeNotifier {
   AppUserRole role = AppUserRole.unknown;
   SessionBootstrapState bootstrapState = SessionBootstrapState.checking;
   bool _bootstrapStarted = false;
-  bool _expirationInProgress = false;
+  Future<void>? _expirationInFlight;
 
   String? get session => _api.hasToken ? 'backend-token' : null;
   BackendUser? get user => _user;
@@ -93,11 +99,18 @@ class AuthProvider extends ChangeNotifier {
       if (token == null || token.trim().isEmpty) {
         throw const ApiException('La respuesta no incluyó una sesión válida.');
       }
+      final previousUserId = _user?.id;
+      final nextUserId = _sessionUserId(response);
+      if (previousUserId != null &&
+          nextUserId != null &&
+          previousUserId != nextUserId) {
+        await _endPreviousDeviceSession();
+      }
       _api.setToken(token);
       _storeSessionPayload(response, requireEffectiveRole: true);
       await _sessionStorage.writeToken(token);
       bootstrapState = SessionBootstrapState.authenticated;
-      await PushNotificationsService.syncAuthenticatedDevice();
+      await _pushNotifications.syncAuthenticatedDevice();
     } on ApiException catch (e) {
       if (e.statusCode == 401) {
         errorMessage = 'Correo electrónico o contraseña incorrectos.';
@@ -225,7 +238,7 @@ class AuthProvider extends ChangeNotifier {
       _storeSessionPayload(response, requireEffectiveRole: true);
       if (token != null) await _sessionStorage.writeToken(token);
       bootstrapState = SessionBootstrapState.authenticated;
-      await PushNotificationsService.syncAuthenticatedDevice();
+      await _pushNotifications.syncAuthenticatedDevice();
       return true;
     } on ApiException catch (error) {
       if (!kReleaseMode) {
@@ -315,16 +328,15 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    if (_user != null && _api.hasToken) {
+    if (_api.hasToken) {
       try {
-        await PushNotificationsService.revokeAuthenticatedDevice();
-        await _api.logout();
+        await _api.logout(deviceUuid: await _pushNotifications.deviceUuid());
       } catch (_) {
-        // Limpiamos sesion local aunque el backend no responda.
+        await _pushNotifications.revokeAuthenticatedDevice();
       }
     }
 
-    await _clearLocalSession();
+    await _clearLocalSession(revokePushDevice: false);
     bootstrapState = SessionBootstrapState.signedOut;
     errorMessage = null;
     notifyListeners();
@@ -356,12 +368,13 @@ class AuthProvider extends ChangeNotifier {
       _storeSessionPayload(response, requireEffectiveRole: true);
       bootstrapState = SessionBootstrapState.authenticated;
       _authDiagnostic('bootstrap authenticated role=$role');
-      await PushNotificationsService.syncAuthenticatedDevice();
+      await _pushNotifications.syncAuthenticatedDevice();
     } on ApiException catch (error) {
       _authDiagnostic(
         'bootstrap api_error status=${error.statusCode ?? 0} message=${error.message}',
       );
       if (error.statusCode == 401) {
+        await _expireSession();
         bootstrapState = SessionBootstrapState.signedOut;
         errorMessage = 'Tu sesión venció. Inicia sesión nuevamente.';
       } else if (error.statusCode == 403) {
@@ -383,22 +396,36 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _expireSession() async {
-    if (_expirationInProgress || !_api.hasToken) return;
-    _expirationInProgress = true;
-    _authDiagnostic('expire_session unauthorized_handler');
-    try {
-      await _clearLocalSession();
-      bootstrapState = SessionBootstrapState.signedOut;
-      errorMessage = 'Tu sesión ha expirado.';
-      notifyListeners();
-    } finally {
-      _expirationInProgress = false;
-    }
+  Future<void> _expireSession() {
+    final activeExpiration = _expirationInFlight;
+    if (activeExpiration != null) return activeExpiration;
+    if (!_api.hasToken) return Future<void>.value();
+
+    late final Future<void> expiration;
+    expiration = _performSessionExpiration().whenComplete(() {
+      if (identical(_expirationInFlight, expiration)) {
+        _expirationInFlight = null;
+      }
+    });
+    _expirationInFlight = expiration;
+    return expiration;
   }
 
-  Future<void> _clearLocalSession() async {
+  Future<void> _performSessionExpiration() async {
+    _authDiagnostic('expire_session unauthorized_handler');
+    await _pushNotifications.revokeAuthenticatedDevice();
+    await _clearLocalSession(revokePushDevice: false);
+    bootstrapState = SessionBootstrapState.signedOut;
+    errorMessage = 'Tu sesión ha expirado.';
+    notifyListeners();
+  }
+
+  Future<void> _clearLocalSession({bool revokePushDevice = true}) async {
     _authDiagnostic('clear_local_session');
+    if (revokePushDevice && _api.hasToken) {
+      await _pushNotifications.revokeAuthenticatedDevice();
+    }
+    await _pushNotifications.clearLocalToken();
     _clearSessionInMemory();
     await _sessionStorage.deleteToken();
     await SessionCleanupRegistry.clearAll();
@@ -411,6 +438,22 @@ class AuthProvider extends ChangeNotifier {
     _loginContext = null;
     _userPayload = null;
     role = AppUserRole.unknown;
+  }
+
+  String? _sessionUserId(Map<String, dynamic> response) {
+    final data = _asMap(response['data']) ?? const {};
+    final user = _asMap(response['user'] ?? data['user'] ?? data['account']);
+    final id = user?['id']?.toString().trim();
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  Future<void> _endPreviousDeviceSession() async {
+    try {
+      await _api.logout(deviceUuid: await _pushNotifications.deviceUuid());
+    } catch (_) {
+      await _pushNotifications.revokeAuthenticatedDevice();
+    }
+    await _pushNotifications.clearLocalToken();
   }
 
   Future<void> loadUserRole() async {

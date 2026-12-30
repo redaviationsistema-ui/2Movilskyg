@@ -175,26 +175,26 @@ class ClientMobileBottomNav extends StatelessWidget {
     const items = [
       (label: 'Inicio', icon: Icons.home_outlined),
       (label: 'Empty Legs', icon: Icons.confirmation_number_outlined),
-      (label: 'Reservas', icon: Icons.calendar_month_outlined),
+      (label: 'Chárter', icon: Icons.calendar_month_outlined),
       (label: 'Perfil', icon: Icons.person_outline_rounded),
     ];
 
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
         child: Container(
-          height: 72,
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             color: const Color(0xFF102330),
-            borderRadius: BorderRadius.circular(40),
-            border: Border.all(color: gold, width: 1.2),
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(color: gold.withValues(alpha: .75), width: 1),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: .25),
-                blurRadius: 18,
-                offset: const Offset(0, 7),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
               ),
             ],
           ),
@@ -205,7 +205,7 @@ class ClientMobileBottomNav extends StatelessWidget {
 
               return Expanded(
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(34),
+                  borderRadius: BorderRadius.circular(28),
                   onTap: () => onSelect(index),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -213,15 +213,15 @@ class ClientMobileBottomNav extends StatelessWidget {
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeInOut,
-                        width: 24,
-                        height: 24,
+                        width: 20,
+                        height: 20,
                         child: Icon(
                           item.icon,
-                          size: 24,
+                          size: 20,
                           color: isActive ? gold : foreground,
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 1),
                       AnimatedDefaultTextStyle(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeInOut,
@@ -229,16 +229,16 @@ class ClientMobileBottomNav extends StatelessWidget {
                           color: isActive ? gold : foreground,
                           fontWeight:
                               isActive ? FontWeight.w700 : FontWeight.w500,
-                          fontSize: 11,
+                          fontSize: 10,
                         ),
                         child: Text(item.label, maxLines: 1),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 1),
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeInOut,
                         width: isActive ? 17 : 0,
-                        height: 2,
+                        height: 1.5,
                         decoration: BoxDecoration(
                           color: gold,
                           borderRadius: BorderRadius.circular(2),

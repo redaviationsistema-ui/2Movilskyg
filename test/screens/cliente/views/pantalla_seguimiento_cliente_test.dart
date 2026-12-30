@@ -372,6 +372,69 @@ void main() {
     expect(find.text('Demostracion sin datos operativos'), findsNothing);
   });
 
+  testWidgets('groups duplicate activity and expands the full history', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        (_) async => _tracking(
+          timeline: [
+            for (var index = 0; index < 2; index++)
+              ClientOperationTimelineEvent(
+                id: '$index',
+                status: 'confirmed',
+                title: 'Operación confirmada',
+                description: 'La operación quedó confirmada.',
+                createdAt: DateTime.utc(2026, 10, 14, 15, index),
+              ),
+            ClientOperationTimelineEvent(
+              id: '3',
+              status: 'boarding',
+              title: 'Abordaje iniciado',
+              description: '',
+              createdAt: DateTime.utc(2026, 10, 14, 14),
+            ),
+            ClientOperationTimelineEvent(
+              id: '4',
+              status: 'crew_confirmed',
+              title: 'Tripulación confirmada',
+              description: '',
+              createdAt: DateTime.utc(2026, 10, 14, 13),
+            ),
+            ClientOperationTimelineEvent(
+              id: '5',
+              status: 'aircraft_confirmed',
+              title: 'Aeronave confirmada',
+              description: '',
+              createdAt: DateTime.utc(2026, 10, 14, 12),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2 actualizaciones similares'), findsOneWidget);
+    expect(find.text('Aeronave confirmada'), findsNothing);
+    await tester.ensureVisible(find.text('2 actualizaciones similares'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('2 actualizaciones similares'),
+        matching: find.byType(ExpansionTile),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Operación confirmada'), findsNWidgets(3));
+    await tester.scrollUntilVisible(
+      find.text('Ver todo el historial'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Ver todo el historial'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aeronave confirmada'), findsOneWidget);
+  });
+
   testWidgets(
     'renders empty timeline and cancellation without positive state',
     (tester) async {
@@ -382,7 +445,7 @@ void main() {
 
       expect(find.text('Vuelo cancelado'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('ACTUALIZACIONES DEL VUELO'),
+        find.text('ACTIVIDAD DEL VUELO'),
         100,
         scrollable: find.byType(Scrollable).first,
       );

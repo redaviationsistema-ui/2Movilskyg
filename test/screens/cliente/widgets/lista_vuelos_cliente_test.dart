@@ -117,6 +117,7 @@ void main() {
           'workflow_status': 'flight_confirmed',
           'origin': 'MMVR',
           'destination': 'MMUN',
+          'trip_type': 'round_trip',
           'departure_datetime': upcomingDate.toIso8601String(),
           'passengers': 4,
         },
@@ -164,18 +165,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('6 vuelos'), findsOneWidget);
+      expect(find.text('5 vuelos'), findsOneWidget);
       expect(find.text('PRÓXIMO VUELO'), findsOneWidget);
       expect(find.text('Toluca → MMVR'), findsOneWidget);
       expect(
-        find.text('Fecha programada pasada · estado aún activo'),
+        find.text('Seguimiento activo · fecha programada pasada'),
         findsOneWidget,
       );
       expect(
         find.text('Seguimiento operativo activo'.toUpperCase()),
         findsOneWidget,
       );
-      expect(find.text('MMVR → MMUN'), findsOneWidget);
+      expect(find.text('MMVR ↔ MMUN\nIda y vuelta'), findsOneWidget);
+      expect(find.text('Mis apartados Empty Legs'), findsNothing);
       expect(find.text('Toluca → MMGL'), findsNothing);
 
       await tester.tap(find.text('Historial'));

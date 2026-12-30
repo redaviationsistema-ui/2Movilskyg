@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'core/app_theme.dart';
 import 'core/config/app_environment.dart';
+import 'core/cliente_api.dart';
 import 'core/auth/notification_open_policy.dart';
 import 'core/replay_guard.dart';
 import 'providers/proveedor_autenticacion.dart';
@@ -23,7 +24,9 @@ import 'screens/auth/pantalla_puerta_autenticacion.dart';
 import 'screens/auth/pantalla_recuperar_contrasena.dart';
 import 'screens/cliente/views/pantalla_historial_cliente.dart';
 import 'screens/cliente/views/pantalla_pago_cliente.dart';
+import 'screens/cliente/views/pantalla_solicitud_charter_notificacion.dart';
 import 'services/servicio_notificaciones.dart';
+import 'services/notification_payload_router.dart';
 import 'screens/cliente/empty_legs/pantalla_empty_legs.dart';
 
 Future<void> main() async {
@@ -145,8 +148,11 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
   final AppLinks _appLinks = AppLinks();
   StreamSubscription<Uri>? _paymentLinkSubscription;
   StreamSubscription<Map<String, dynamic>>? _pushOpenSubscription;
+  StreamSubscription<Map<String, dynamic>>? _pushReceivedSubscription;
   AuthProvider? _observedAuth;
   Map<String, dynamic>? _pendingPushOpen;
+  final Set<String> _openingPushEvents = {};
+  final Set<String> _openedPushEvents = {};
   final ReplayGuard _paymentLinkReplayGuard = ReplayGuard();
 
   @override
@@ -156,6 +162,8 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
     _pushOpenSubscription = PushNotificationsService.openedMessages.listen(
       (data) => unawaited(_handlePushOpen(data)),
     );
+    _pushReceivedSubscription = PushNotificationsService.receivedMessages
+        .listen((data) => unawaited(_handlePushReceived(data)));
     for (final data in PushNotificationsService.takePendingOpenedMessages()) {
       unawaited(_handlePushOpen(data));
     }
@@ -166,6 +174,7 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
   void dispose() {
     _paymentLinkSubscription?.cancel();
     _pushOpenSubscription?.cancel();
+    _pushReceivedSubscription?.cancel();
     _observedAuth?.removeListener(_drainPendingPushOpen);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -208,12 +217,17 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
   }
 
   Future<void> _handlePushOpen(Map<String, dynamic> data) async {
-    if (data['domain'] != 'empty_legs') return;
-    final idValue = data['booking_id'];
-    final id =
-        idValue is int ? idValue : int.tryParse(idValue?.toString() ?? '');
+    final intent = parseClientNotificationIntent(data);
     final context = _navigatorKey.currentContext;
-    if (!mounted || context == null || id == null || id < 1) return;
+    if (!mounted || context == null || intent == null) {
+      if (data['domain'] == 'charter' && mounted && context != null) {
+        _showNotificationMessage(
+          context,
+          'No pudimos identificar la solicitud Chárter de esta notificación.',
+        );
+      }
+      return;
+    }
     final auth = context.read<AuthProvider>();
     if (shouldWaitForNotificationAuthentication(
       isBootstrapping: auth.isBootstrapping,
@@ -228,7 +242,102 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
     )) {
       return;
     }
-    await openEmptyLegBooking(context, id);
+
+    final eventKey =
+        intent.eventUuid ?? '${intent.target.name}:${intent.recordId}';
+    if (_openedPushEvents.contains(eventKey) ||
+        !_openingPushEvents.add(eventKey)) {
+      return;
+    }
+
+    try {
+      if (intent.target == ClientNotificationTarget.emptyLegBooking) {
+        _rememberOpenedPushEvent(eventKey);
+        await openEmptyLegBooking(context, intent.recordId);
+        return;
+      }
+
+      try {
+        final request = await ApiClient.instance.getClientFlightRequest(
+          intent.recordId.toString(),
+        );
+        if (!mounted || !context.mounted) return;
+        final currentAuth = context.read<AuthProvider>();
+        if (!canOpenClientNotification(
+          isAuthenticated: currentAuth.isAuthenticated,
+          isClient: currentAuth.role == AppUserRole.client,
+        )) {
+          _pendingPushOpen = Map<String, dynamic>.from(data);
+          return;
+        }
+        context.read<ReservationProvider>().applyClientFlightRequest(request);
+        _rememberOpenedPushEvent(eventKey);
+        await _navigatorKey.currentState?.push<void>(
+          MaterialPageRoute<void>(
+            builder:
+                (_) => ClientCharterRequestDetailScreen(
+                  flightRequestId: intent.recordId.toString(),
+                  initialRequest: request,
+                ),
+          ),
+        );
+      } on ApiException catch (error) {
+        if (error.statusCode == 401) {
+          _pendingPushOpen = Map<String, dynamic>.from(data);
+          return;
+        }
+        if (!mounted || !context.mounted) return;
+        _showNotificationMessage(
+          context,
+          'No encontramos una solicitud Chárter disponible para tu cuenta. Te llevamos a Mis vuelos.',
+        );
+        _rememberOpenedPushEvent(eventKey);
+        await _navigatorKey.currentState?.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const ClientHistoryScreen(showBackButton: false),
+          ),
+        );
+      } catch (_) {
+        if (mounted && context.mounted) {
+          _showNotificationMessage(
+            context,
+            'No fue posible consultar la solicitud. Inténtalo de nuevo desde Mis vuelos Chárter.',
+          );
+        }
+      }
+    } finally {
+      _openingPushEvents.remove(eventKey);
+    }
+  }
+
+  Future<void> _handlePushReceived(Map<String, dynamic> data) async {
+    final intent = parseClientNotificationIntent(data);
+    if (intent?.target != ClientNotificationTarget.charterFlightRequest) return;
+    final context = _navigatorKey.currentContext;
+    if (!mounted || context == null) return;
+    final auth = context.read<AuthProvider>();
+    if (!canOpenClientNotification(
+      isAuthenticated: auth.isAuthenticated,
+      isClient: auth.role == AppUserRole.client,
+    )) {
+      return;
+    }
+    await context.read<ReservationProvider>().refreshClientFlightRequest(
+      intent!.recordId.toString(),
+    );
+  }
+
+  void _rememberOpenedPushEvent(String key) {
+    _openedPushEvents.add(key);
+    if (_openedPushEvents.length > 128) {
+      _openedPushEvents.remove(_openedPushEvents.first);
+    }
+  }
+
+  void _showNotificationMessage(BuildContext context, String message) {
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _bindPaymentReturnLinks() async {

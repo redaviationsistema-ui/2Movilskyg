@@ -349,8 +349,15 @@ class ApiClient {
     return get('/auth/me', authenticated: true);
   }
 
-  Future<void> logout() async {
-    await post('/auth/logout', authenticated: true);
+  Future<void> logout({String? deviceUuid}) async {
+    await post(
+      '/auth/logout',
+      authenticated: true,
+      body: {
+        if (deviceUuid != null && deviceUuid.trim().isNotEmpty)
+          'device_uuid': deviceUuid.trim(),
+      },
+    );
   }
 
   Future<void> registerDevice({
@@ -455,6 +462,29 @@ class ApiClient {
     }
 
     return const [];
+  }
+
+  Future<Map<String, dynamic>> getClientFlightRequest(
+    String flightRequestId,
+  ) async {
+    final normalizedId = flightRequestId.trim();
+    if (!RegExp(r'^\d+$').hasMatch(normalizedId) ||
+        int.tryParse(normalizedId) == null ||
+        int.parse(normalizedId) < 1) {
+      throw const ApiException(
+        'No fue posible identificar la solicitud Chárter.',
+      );
+    }
+
+    final payload = await get(
+      '/client/flight-requests/$normalizedId',
+      authenticated: true,
+    );
+    final request = payload['flight_request'];
+    if (request is Map) {
+      return Map<String, dynamic>.from(request);
+    }
+    throw const ApiException('No fue posible cargar la solicitud Chárter.');
   }
 
   Future<FlightBrief> getFlightBrief(String flightRequestId) async {
@@ -709,26 +739,15 @@ class ApiClient {
     required String reservationId,
     String? flightRequestId,
     required Map<String, dynamic> contractPayload,
-  }) async {
-    final normalizedReservationId = await ensureClientReservation(
-      flightRequestId: flightRequestId?.trim() ?? '',
-      existingReservationId: reservationId,
-    );
-    final normalizedFlightRequestId = flightRequestId?.trim() ?? '';
-    final paths = <String>[];
-
-    void addPath(String value) {
-      if (value.isEmpty || paths.contains(value)) return;
-      paths.add(value);
-    }
-
-    if (normalizedReservationId.isNotEmpty) {
-      addPath('/cliente/reservas/$normalizedReservationId/contrato/docusign');
-      addPath(
-        '/client/reservations/$normalizedReservationId/contract/docusign',
+  }) {
+    final normalizedReservationId = reservationId.trim();
+    if (normalizedReservationId.isEmpty) {
+      throw const ApiException(
+        'No se encontro el identificador de la reservacion Chárter para preparar DocuSign.',
       );
     }
-
+    final normalizedFlightRequestId = flightRequestId?.trim() ?? '';
+    final path = '/cliente/reservas/$normalizedReservationId/contrato/docusign';
     final body = {
       if (normalizedFlightRequestId.isNotEmpty)
         'flight_request_id': normalizedFlightRequestId,
@@ -743,40 +762,17 @@ class ApiClient {
       'booking_id': normalizedReservationId,
     };
 
-    return () async {
-      try {
-        return await writeFirstAvailable(
-          paths,
-          authenticated: true,
-          body: body,
-          headers: {
-            'Idempotency-Key': IdempotencyKey.forOperation(
-              'regenerate-contract',
-              normalizedReservationId.isNotEmpty
-                  ? normalizedReservationId
-                  : normalizedFlightRequestId,
-            ),
-          },
-        );
-      } on ApiException catch (error) {
-        final status = error.statusCode ?? 0;
-        final attemptedPaths = paths.join(', ');
-        if (status == 404 || status == 405) {
-          throw ApiException(
-            'No fue posible preparar DocuSign porque el backend no expone una ruta compatible para este contrato. Rutas probadas: $attemptedPaths',
-            statusCode: error.statusCode,
-            cause: error,
-            payload: error.payload,
-          );
-        }
-        throw ApiException(
-          'No fue posible preparar DocuSign. ${error.message} Rutas probadas: $attemptedPaths',
-          statusCode: error.statusCode,
-          cause: error,
-          payload: error.payload,
-        );
-      }
-    }();
+    return post(
+      path,
+      authenticated: true,
+      body: body,
+      headers: {
+        'Idempotency-Key': IdempotencyKey.forOperation(
+          'regenerate-contract',
+          normalizedReservationId,
+        ),
+      },
+    );
   }
 
   Future<Map<String, dynamic>> getClientContractStatus(
@@ -2272,9 +2268,20 @@ class ApiClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (AppEnvironment.current.allowsDiagnosticLogs &&
           !path.startsWith('/client/empty-leg-bookings')) {
-        debugPrint(
-          '[API error] method=$method path=$path status=${response.statusCode} elapsedMs=${elapsed?.inMilliseconds ?? -1} bodyPreview="${_debugPreviewBody(response.body)}"',
-        );
+        final isCharterDocuSignSigningPath =
+            path.endsWith('/contrato/docusign') ||
+            path.endsWith('/contract/docusign');
+        if (isCharterDocuSignSigningPath) {
+          debugPrint(
+            '[API error] operation=charter_docusign_sign '
+            'status=${response.statusCode} '
+            'elapsedMs=${elapsed?.inMilliseconds ?? -1}',
+          );
+        } else {
+          debugPrint(
+            '[API error] method=$method path=$path status=${response.statusCode} elapsedMs=${elapsed?.inMilliseconds ?? -1} bodyPreview="${_debugPreviewBody(response.body)}"',
+          );
+        }
       }
       if (response.statusCode == 401 &&
           expireSessionOnUnauthorized &&

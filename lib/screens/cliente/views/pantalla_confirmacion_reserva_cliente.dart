@@ -1,4 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../../core/client_workflow_status.dart';
+import '../../../models/aeropuerto.dart';
+import '../../../providers/proveedor_reservaciones.dart';
+import 'pantalla_concierge_cliente.dart';
 
 class ClientBookingConfirmationScreen extends StatelessWidget {
   const ClientBookingConfirmationScreen({
@@ -12,122 +18,228 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
   final VoidCallback onOpenTrips;
   final bool showBackButton;
 
-  static const _background = Color(0xFF07111D);
-  static const _gold = Color(0xFFD8B15D);
+  static const _background = Color(0xFF0B1521);
+  static const _gold = Color(0xFFD6B35F);
 
   @override
   Widget build(BuildContext context) {
     final paymentConfirmed = _isPaymentConfirmed(request);
-    final segments = _segments(request);
+    final airportCatalog = _airportCatalog(context);
+    final segments = _segments(request, airportCatalog);
+    final workflowStage = resolveClientWorkflowStage(request);
+    final progressIndex = _timelineProgressIndex(
+      workflowStage,
+      paymentConfirmed,
+    );
+    final confirmationSubtitle = _confirmationSubtitle(
+      workflowStage,
+      paymentConfirmed,
+    );
 
     return Scaffold(
       backgroundColor: _background,
       body: SafeArea(
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: _ConfirmationHero(
-                paymentConfirmed: paymentConfirmed,
-                showBackButton: showBackButton,
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  const SizedBox(height: 24),
-                  const _SuccessEmblem(),
-                  const SizedBox(height: 18),
-                  Text(
-                    paymentConfirmed ? 'Pago confirmado' : 'Solicitud enviada',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 36,
-                      height: 1,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -1,
-                    ),
-                  ),
-                  const SizedBox(height: 9),
-                  Text(
-                    paymentConfirmed
-                        ? 'Pago validado correctamente.'
-                        : 'Proveedor notificado correctamente.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: _gold,
-                      fontSize: 18,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  _RouteCapsule(
-                    segments: segments,
-                    details: _flightDetails(request, segments),
-                  ),
-                  const SizedBox(height: 26),
-                  _ConfirmationTimeline(paymentConfirmed: paymentConfirmed),
-                  const SizedBox(height: 24),
-                  const _ConciergeMessage(),
-                  const SizedBox(height: 24),
-                  _PremiumActionButton(
-                    label: 'Ver mis vuelos',
-                    icon: Icons.flight_takeoff_rounded,
-                    onTap: onOpenTrips,
-                  ),
-                  const SizedBox(height: 12),
-                  const _ConciergeVisualButton(),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final availableExtra =
+                (constraints.maxHeight - 697)
+                    .clamp(0.0, double.infinity)
+                    .toDouble();
+            final adaptiveGap =
+                (availableExtra / 12).clamp(0.0, 12.0).toDouble();
+            final stepHeight =
+                30.0 +
+                ((availableExtra - adaptiveGap * 6) / 7)
+                    .clamp(0.0, 4.0)
+                    .toDouble();
+            double gap(double minimum) => minimum + adaptiveGap;
+
+            return SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.notifications_none_rounded,
-                        color: _gold,
-                        size: 17,
+                      _ConfirmationHeader(showBackButton: showBackButton),
+                      SizedBox(height: gap(24)),
+                      Row(
+                        children: [
+                          const _SuccessEmblem(),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  paymentConfirmed
+                                      ? 'Pago confirmado'
+                                      : 'Solicitud enviada',
+                                  style: const TextStyle(
+                                    color: Color(0xFFF5F7FA),
+                                    fontSize: 24,
+                                    height: 1.08,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -.35,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  confirmationSubtitle,
+                                  style: const TextStyle(
+                                    color: _gold,
+                                    fontSize: 13,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          'Las actualizaciones llegarán automáticamente.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: .58),
-                            fontSize: 12,
+                      SizedBox(height: gap(20)),
+                      _FlightSummaryCard(
+                        segments: segments,
+                        passengerCount: _passengerCount(request),
+                        dateLabel: _flightDateSummary(segments),
+                      ),
+                      SizedBox(height: gap(18)),
+                      _ConfirmationTimeline(
+                        progressIndex: progressIndex,
+                        stepHeight: stepHeight,
+                      ),
+                      SizedBox(height: gap(16)),
+                      const _NotificationNote(),
+                      SizedBox(height: gap(20)),
+                      _PremiumActionButton(
+                        label: 'Ver mis vuelos',
+                        icon: Icons.flight_takeoff_rounded,
+                        onTap: onOpenTrips,
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 48,
+                        child: TextButton.icon(
+                          onPressed:
+                              () => Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder:
+                                      (_) => ClientConciergeScreen(
+                                        request: request,
+                                      ),
+                                ),
+                              ),
+                          icon: const Icon(
+                            Icons.headset_mic_outlined,
+                            size: 17,
+                          ),
+                          label: const Text('Contactar Concierge'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: _gold,
+                            textStyle: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                         ),
                       ),
                     ],
                   ),
-                ]),
+                ),
               ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
   }
 
-  String _flightDetails(
-    Map<String, dynamic> request,
-    List<_FlightSegmentViewData> segments,
-  ) {
+  int _timelineProgressIndex(String stage, bool paymentConfirmed) {
+    switch (stage) {
+      case 'draft':
+      case 'quoted':
+      case 'package_selected':
+        return 0;
+      case 'reserved':
+        return 1;
+      case 'provider_pending':
+        return 2;
+      case 'provider_accepted':
+      case 'contract_pending':
+        return 4;
+      case 'contract_signed':
+      case 'payment_pending':
+        return 5;
+      case 'payment_confirmed':
+        return 6;
+      case 'flight_confirmed':
+      case 'tracking_live':
+      case 'completed':
+        return 7;
+      case 'rejected':
+      case 'cancelled':
+        return 0;
+      default:
+        return paymentConfirmed ? 6 : 0;
+    }
+  }
+
+  String _confirmationSubtitle(String stage, bool paymentConfirmed) {
+    if (paymentConfirmed) return 'Pago validado correctamente';
+    switch (stage) {
+      case 'reserved':
+        return 'Solicitud enviada correctamente';
+      case 'provider_pending':
+        return 'Proveedor notificado correctamente';
+      case 'provider_accepted':
+        return 'Proveedor confirmó disponibilidad';
+      case 'flight_confirmed':
+      case 'tracking_live':
+        return 'Operación confirmada';
+      case 'completed':
+        return 'Vuelo completado';
+      case 'rejected':
+      case 'cancelled':
+        return 'El estado de tu solicitud se actualizó';
+      default:
+        return 'Solicitud registrada correctamente';
+    }
+  }
+
+  String _passengerCount(Map<String, dynamic> request) {
     final passengers =
         request['passengers'] ??
         request['passenger_count'] ??
         request['capacity'] ??
         1;
-    final pieces = <String>[
-      '$passengers ${passengers.toString() == '1' ? 'pasajero' : 'pasajeros'}',
-      '${segments.length} ${segments.length == 1 ? 'tramo' : 'tramos'}',
-    ];
-    return pieces.join('  •  ');
+    return passengers.toString();
   }
 
-  List<_FlightSegmentViewData> _segments(Map<String, dynamic> request) {
+  String _flightDateSummary(List<_FlightSegmentViewData> segments) {
+    final dates = segments.map((segment) => segment.dateLabel).toSet().toList();
+    if (dates.isEmpty) return 'Fecha por confirmar';
+    return dates.join(' · ');
+  }
+
+  List<Airport> _airportCatalog(BuildContext context) {
+    try {
+      return context.read<ReservationProvider>().airports;
+    } on ProviderNotFoundException {
+      return const [];
+    }
+  }
+
+  List<_FlightSegmentViewData> _segments(
+    Map<String, dynamic> request,
+    List<Airport> airportCatalog,
+  ) {
     final sources = <dynamic>[
       request['legs'],
       request['segments'],
@@ -135,7 +247,7 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
     ];
 
     for (final source in sources) {
-      final segments = _segmentsFromList(source);
+      final segments = _segmentsFromList(source, airportCatalog);
       if (segments.isNotEmpty) return segments;
     }
 
@@ -148,6 +260,12 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
             request['base_airport'] ??
             request['origin_icao'],
         'destination': request['destination'] ?? request['destination_icao'],
+        'origin_airport': request['origin_airport'],
+        'destination_airport': request['destination_airport'],
+        'origin_city': request['origin_city'],
+        'destination_city': request['destination_city'],
+        'origin_name': request['origin_name'],
+        'destination_name': request['destination_name'],
         'departure_datetime':
             request['departure_datetime'] ??
             _joinDateAndTime(
@@ -160,12 +278,15 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
                   request['start_time'] ??
                   request['flight_time'],
             ),
-      });
+      }, airportCatalog);
       if (primary != null) {
         segments.add(primary);
       }
       for (final item in requirements.whereType<Map>()) {
-        final segment = _segmentFromMap(Map<String, dynamic>.from(item));
+        final segment = _segmentFromMap(
+          Map<String, dynamic>.from(item),
+          airportCatalog,
+        );
         if (segment != null) {
           segments.add(segment);
         }
@@ -173,9 +294,19 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
       if (segments.isNotEmpty) return segments;
     }
 
+    final originRaw =
+        request['origin'] ?? request['base_airport'] ?? request['origin_icao'];
+    final destinationRaw =
+        request['destination'] ?? request['destination_icao'];
     return [
       _FlightSegmentViewData(
-        routeLabel: _fallbackRouteLabel(request),
+        origin: _airportInfo(request, 'origin', originRaw, airportCatalog),
+        destination: _airportInfo(
+          request,
+          'destination',
+          destinationRaw,
+          airportCatalog,
+        ),
         dateLabel: _shortDate(
           request['departure_datetime'] ??
               _joinDateAndTime(
@@ -193,49 +324,118 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
     ];
   }
 
-  List<_FlightSegmentViewData> _segmentsFromList(dynamic source) {
+  List<_FlightSegmentViewData> _segmentsFromList(
+    dynamic source,
+    List<Airport> airportCatalog,
+  ) {
     if (source is! List) return const [];
     return source
         .whereType<Map>()
-        .map((item) => _segmentFromMap(Map<String, dynamic>.from(item)))
+        .map(
+          (item) =>
+              _segmentFromMap(Map<String, dynamic>.from(item), airportCatalog),
+        )
         .whereType<_FlightSegmentViewData>()
         .toList();
   }
 
-  _FlightSegmentViewData? _segmentFromMap(Map<String, dynamic> item) {
-    final origin = _firstNonEmpty(item, const [
-      'origin',
-      'from',
-      'origin_icao',
-    ]);
-    final destination = _firstNonEmpty(item, const [
-      'destination',
-      'to',
-      'destination_icao',
-    ]);
-    if (origin == null || destination == null) return null;
+  _FlightSegmentViewData? _segmentFromMap(
+    Map<String, dynamic> item,
+    List<Airport> airportCatalog,
+  ) {
+    final originRaw = item['origin'] ?? item['from'] ?? item['origin_icao'];
+    final destinationRaw =
+        item['destination'] ?? item['to'] ?? item['destination_icao'];
+    if (originRaw == null || destinationRaw == null) return null;
 
     final departure =
         _firstNonEmpty(item, const ['departure_datetime', 'start_datetime']) ??
         _joinDateAndTime(item['date'], item['time']);
 
     return _FlightSegmentViewData(
-      routeLabel: '${origin.toUpperCase()}  →  ${destination.toUpperCase()}',
+      origin: _airportInfo(item, 'origin', originRaw, airportCatalog),
+      destination: _airportInfo(
+        item,
+        'destination',
+        destinationRaw,
+        airportCatalog,
+      ),
       dateLabel: _shortDate(departure),
     );
   }
 
-  String _fallbackRouteLabel(Map<String, dynamic> request) {
-    final origin =
-        request['origin']?.toString() ??
-        request['base_airport']?.toString() ??
-        request['origin_icao']?.toString() ??
-        'Origen';
-    final destination =
-        request['destination']?.toString() ??
-        request['destination_icao']?.toString() ??
-        'Destino';
-    return '${origin.toUpperCase()}  →  ${destination.toUpperCase()}';
+  _AirportViewData _airportInfo(
+    Map<String, dynamic> item,
+    String prefix,
+    dynamic raw,
+    List<Airport> airportCatalog,
+  ) {
+    final airportValue = raw is Map ? raw : item['${prefix}_airport'];
+    final airport =
+        airportValue is Map
+            ? Map<String, dynamic>.from(airportValue)
+            : const <String, dynamic>{};
+    String? firstValue(Iterable<dynamic> values) {
+      for (final value in values) {
+        final text = value?.toString().trim() ?? '';
+        if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+      }
+      return null;
+    }
+
+    final code = firstValue([
+      airport['icao'],
+      airport['iata'],
+      airport['code'],
+      airport['airport_code'],
+      airport['ident'],
+      item['${prefix}_icao'],
+      item['${prefix}_iata'],
+      item['${prefix}_code'],
+      item['${prefix}_airport_code'],
+      raw is String ? raw : null,
+    ]);
+    final city = firstValue([
+      airport['city'],
+      airport['city_name'],
+      airport['municipality'],
+      airport['locality'],
+      item['${prefix}_city'],
+      item['${prefix}_municipality'],
+    ]);
+    final displayCode = code ?? '—';
+    Airport? catalogAirport;
+    for (final candidate in airportCatalog) {
+      final iata = candidate.iata?.trim().toUpperCase();
+      final icao = candidate.icao?.trim().toUpperCase();
+      if (displayCode.toUpperCase() == iata ||
+          displayCode.toUpperCase() == icao) {
+        catalogAirport = candidate;
+        break;
+      }
+    }
+    final catalogCity = catalogAirport?.city.trim();
+    final catalogName = catalogAirport?.name.trim();
+    final airportName = firstValue([
+      airport['name'],
+      airport['airport_name'],
+      item['${prefix}_name'],
+      item['${prefix}_airport_name'],
+      item['${prefix}_airport'] is String ? item['${prefix}_airport'] : null,
+    ]);
+    return _AirportViewData(
+      code: displayCode.toUpperCase(),
+      city:
+          city != null && city.toLowerCase() != displayCode.toLowerCase()
+              ? city
+              : catalogCity != null && catalogCity.isNotEmpty
+              ? catalogCity
+              : airportName != null && airportName.isNotEmpty
+              ? airportName
+              : catalogName != null && catalogName.isNotEmpty
+              ? catalogName
+              : 'Ciudad por confirmar',
+    );
   }
 
   String? _firstNonEmpty(Map<String, dynamic> item, List<String> keys) {
@@ -296,131 +496,50 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
 
 class _FlightSegmentViewData {
   const _FlightSegmentViewData({
-    required this.routeLabel,
+    required this.origin,
+    required this.destination,
     required this.dateLabel,
   });
 
-  final String routeLabel;
+  final _AirportViewData origin;
+  final _AirportViewData destination;
   final String dateLabel;
 }
 
-class _ConfirmationHero extends StatelessWidget {
-  const _ConfirmationHero({
-    required this.paymentConfirmed,
-    required this.showBackButton,
-  });
+class _AirportViewData {
+  const _AirportViewData({required this.code, required this.city});
 
-  final bool paymentConfirmed;
+  final String code;
+  final String city;
+}
+
+class _ConfirmationHeader extends StatelessWidget {
+  const _ConfirmationHeader({required this.showBackButton});
+
   final bool showBackButton;
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 650),
-      curve: Curves.easeOut,
-      builder: (_, value, child) => Opacity(opacity: value, child: child),
-      child: SizedBox(
-        height: 220,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset('assets/login/image.jpg', fit: BoxFit.cover),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xE607111D),
-                    Color(0xA007111D),
-                    Color(0x5007111D),
-                  ],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                ),
+    return SizedBox(
+      height: 44,
+      child: Row(
+        children: [
+          if (showBackButton) ...[
+            IconButton(
+              tooltip: 'Volver',
+              onPressed: () => Navigator.maybePop(context),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              icon: const Icon(
+                Icons.arrow_back_rounded,
+                color: Colors.white,
+                size: 20,
               ),
             ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0x0007111D), Color(0xFF07111D)],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: [.62, 1],
-                ),
-              ),
-            ),
-            Positioned(
-              top: 16,
-              left: 24,
-              child: Row(
-                children: [
-                  if (showBackButton) ...[
-                    InkWell(
-                      onTap: () => Navigator.pop(context),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black.withValues(alpha: .32),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: .12),
-                          ),
-                        ),
-                        child: const Icon(
-                          Icons.arrow_back_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  const _ConfirmationBrand(),
-                ],
-              ),
-            ),
-            Positioned(
-              top: 17,
-              right: 20,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF07111D).withValues(alpha: .58),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: const Color(0xFFD8B15D).withValues(alpha: .46),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.bookmark_added_outlined,
-                      color: Color(0xFFD8B15D),
-                      size: 17,
-                    ),
-                    const SizedBox(width: 7),
-                    Text(
-                      paymentConfirmed
-                          ? 'Pago confirmado'
-                          : 'Reserva registrada',
-                      style: const TextStyle(
-                        color: Color(0xFFD8B15D),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            const SizedBox(width: 4),
           ],
-        ),
+          const _ConfirmationBrand(),
+        ],
       ),
     );
   }
@@ -436,20 +555,20 @@ class _ConfirmationBrand extends StatelessWidget {
       children: [
         ColorFiltered(
           colorFilter: const ColorFilter.mode(
-            Color(0xFFD8B15D),
+            Color(0xFFD6B35F),
             BlendMode.srcIn,
           ),
-          child: Image.asset('assets/LOGOINTERNO.png', width: 40, height: 32),
+          child: Image.asset('assets/LOGOINTERNO.png', width: 30, height: 28),
         ),
-        const SizedBox(width: 7),
+        const SizedBox(width: 6),
         const Text(
-          'RED SKY\nG R O U P',
+          'RED SKY  GROUP',
           style: TextStyle(
-            color: Color(0xFFD8B15D),
+            color: Color(0xFFD6B35F),
             fontSize: 10,
-            height: 1.1,
+            height: 1,
             fontWeight: FontWeight.w700,
-            letterSpacing: 1.4,
+            letterSpacing: 1.1,
           ),
         ),
       ],
@@ -462,129 +581,165 @@ class _SuccessEmblem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: .7, end: 1),
-      duration: const Duration(milliseconds: 620),
-      curve: Curves.elasticOut,
-      builder: (_, value, child) => Transform.scale(scale: value, child: child),
-      child: Center(
-        child: SizedBox(
-          width: 112,
-          height: 96,
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFF143A30),
+        border: Border.all(color: const Color(0xFF55C88B), width: 1),
+      ),
+      child: const Icon(
+        Icons.check_rounded,
+        color: Color(0xFF55C88B),
+        size: 25,
+      ),
+    );
+  }
+}
+
+class _FlightSummaryCard extends StatelessWidget {
+  const _FlightSummaryCard({
+    required this.segments,
+    required this.passengerCount,
+    required this.dateLabel,
+  });
+
+  final List<_FlightSegmentViewData> segments;
+  final String passengerCount;
+  final String dateLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111F2E),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223243), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var index = 0; index < segments.length; index++) ...[
+            _AirportRouteRow(segment: segments[index]),
+            if (index != segments.length - 1) ...[
+              const SizedBox(height: 7),
+              const Divider(height: 1, color: Color(0xFF223243)),
+              const SizedBox(height: 7),
+            ],
+          ],
+          const SizedBox(height: 8),
+          const Divider(height: 1, color: Color(0xFF223243)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: _TicketMeta(
+                  icon: Icons.calendar_today_rounded,
+                  label: dateLabel,
+                  scaleToFit: true,
+                ),
+              ),
+              Expanded(
+                flex: 4,
+                child: _TicketMeta(
+                  icon: Icons.person_outline_rounded,
+                  label:
+                      '$passengerCount ${passengerCount == '1' ? 'pasajero' : 'pasajeros'}',
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: _TicketMeta(
+                  icon: Icons.route_rounded,
+                  label:
+                      '${segments.length} ${segments.length == 1 ? 'tramo' : 'tramos'}',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AirportRouteRow extends StatelessWidget {
+  const _AirportRouteRow({required this.segment});
+
+  final _FlightSegmentViewData segment;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: _AirportLabel(airport: segment.origin)),
+        SizedBox(
+          width: 54,
+          height: 30,
           child: Stack(
             alignment: Alignment.center,
             children: [
-              ...const [
-                Positioned(top: 8, left: 17, child: _GoldParticle(size: 4)),
-                Positioned(top: 18, right: 15, child: _GoldParticle(size: 3)),
-                Positioned(bottom: 12, left: 9, child: _GoldParticle(size: 3)),
-                Positioned(bottom: 5, right: 20, child: _GoldParticle(size: 4)),
-              ],
+              const Divider(color: Color(0xFF526375), thickness: 1),
               Container(
-                width: 80,
-                height: 80,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF123B2B),
-                  border: Border.all(
-                    color: const Color(0xFFD8B15D),
-                    width: 1.5,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF31D158).withValues(alpha: .26),
-                      blurRadius: 28,
-                      spreadRadius: 5,
-                    ),
-                  ],
-                ),
+                padding: const EdgeInsets.all(4),
+                color: const Color(0xFF111F2E),
                 child: const Icon(
-                  Icons.check_rounded,
-                  color: Colors.white,
-                  size: 47,
+                  Icons.flight_rounded,
+                  color: Color(0xFFD6B35F),
+                  size: 18,
                 ),
               ),
             ],
           ),
         ),
-      ),
+        Expanded(
+          child: _AirportLabel(airport: segment.destination, alignRight: true),
+        ),
+      ],
     );
   }
 }
 
-class _GoldParticle extends StatelessWidget {
-  const _GoldParticle({required this.size});
+class _AirportLabel extends StatelessWidget {
+  const _AirportLabel({required this.airport, this.alignRight = false});
 
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8B15D),
-        shape: BoxShape.circle,
-      ),
-    );
-  }
-}
-
-class _RouteCapsule extends StatelessWidget {
-  const _RouteCapsule({required this.segments, required this.details});
-
-  final List<_FlightSegmentViewData> segments;
-  final String details;
+  final _AirportViewData airport;
+  final bool alignRight;
 
   @override
   Widget build(BuildContext context) {
+    final alignment =
+        alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start;
     return Column(
+      crossAxisAlignment: alignment,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Center(
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .04),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: Colors.white.withValues(alpha: .09)),
-            ),
-            child: Column(
-              children: [
-                for (var index = 0; index < segments.length; index++) ...[
-                  Text(
-                    segments[index].routeLabel,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: .3,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    segments[index].dateLabel,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: .62),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (index != segments.length - 1) const SizedBox(height: 12),
-                ],
-              ],
-            ),
+        Text(
+          airport.code,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xFFF5F7FA),
+            fontSize: 23,
+            height: 1,
+            fontWeight: FontWeight.w700,
+            letterSpacing: .4,
           ),
         ),
-        const SizedBox(height: 9),
+        const SizedBox(height: 3),
         Text(
-          details,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: .62),
-            fontSize: 12,
+          airport.city,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: alignRight ? TextAlign.right : TextAlign.left,
+          style: const TextStyle(
+            color: Color(0xFF94A3B8),
+            fontSize: 11,
+            height: 1.1,
           ),
         ),
       ],
@@ -592,59 +747,143 @@ class _RouteCapsule extends StatelessWidget {
   }
 }
 
-class _ConfirmationTimeline extends StatelessWidget {
-  const _ConfirmationTimeline({required this.paymentConfirmed});
+class _TicketMeta extends StatelessWidget {
+  const _TicketMeta({
+    required this.icon,
+    required this.label,
+    this.scaleToFit = false,
+  });
 
-  final bool paymentConfirmed;
+  final IconData icon;
+  final String label;
+  final bool scaleToFit;
 
   @override
   Widget build(BuildContext context) {
-    final steps = [
-      ('Solicitud enviada', true),
-      ('Proveedor notificado', true),
-      ('Revisión operativa', false),
-      ('Confirmación', false),
-      ('Contrato', false),
-      ('Pago', paymentConfirmed),
-      ('Vuelo listo', false),
+    return Row(
+      children: [
+        Icon(icon, color: const Color(0xFF94A3B8), size: 14),
+        const SizedBox(width: 4),
+        Expanded(
+          child:
+              scaleToFit
+                  ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: _style,
+                    ),
+                  )
+                  : Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _style,
+                  ),
+        ),
+      ],
+    );
+  }
+
+  static const _style = TextStyle(
+    color: Color(0xFFCBD5E1),
+    fontSize: 10,
+    fontWeight: FontWeight.w500,
+  );
+}
+
+class _ConfirmationTimeline extends StatelessWidget {
+  const _ConfirmationTimeline({
+    required this.progressIndex,
+    required this.stepHeight,
+  });
+
+  final int progressIndex;
+  final double stepHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = [
+      'Solicitud enviada',
+      'Proveedor notificado',
+      'Revisión operativa',
+      'Confirmación',
+      'Contrato',
+      'Pago',
+      'Vuelo listo',
     ];
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 700),
-      curve: Curves.easeOutCubic,
-      builder:
-          (_, value, child) => Transform.translate(
-            offset: Offset(0, 18 * (1 - value)),
-            child: Opacity(opacity: value, child: child),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111F2E),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223243)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Seguimiento',
+                style: TextStyle(
+                  color: Color(0xFFF5F7FA),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                '$progressIndex de 7 completadas',
+                style: const TextStyle(
+                  color: Color(0xFF94A3B8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           ),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: const Color(0xFF101C2D),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: Colors.white.withValues(alpha: .08)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Seguimiento',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-              ),
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              for (var index = 0; index < labels.length; index++)
+                Expanded(
+                  child: Container(
+                    height: 4,
+                    margin: EdgeInsets.only(
+                      right: index == labels.length - 1 ? 0 : 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          index < progressIndex
+                              ? const Color(0xFF55C88B)
+                              : index == progressIndex &&
+                                  progressIndex < labels.length
+                              ? const Color(0xFFD6B35F)
+                              : const Color(0xFF334155),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          for (var index = 0; index < labels.length; index++)
+            _TimelineStep(
+              label: labels[index],
+              complete: index < progressIndex,
+              current: index == progressIndex && progressIndex < labels.length,
+              isLast: index == labels.length - 1,
+              connectorComplete: index + 1 < progressIndex,
+              connectorCurrent: index + 1 == progressIndex,
+              height: stepHeight,
             ),
-            const SizedBox(height: 16),
-            for (var index = 0; index < steps.length; index++)
-              _TimelineStep(
-                label: steps[index].$1,
-                complete: steps[index].$2,
-                isLast: index == steps.length - 1,
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -654,127 +893,121 @@ class _TimelineStep extends StatelessWidget {
   const _TimelineStep({
     required this.label,
     required this.complete,
+    required this.current,
     required this.isLast,
+    required this.connectorComplete,
+    required this.connectorCurrent,
+    required this.height,
   });
 
   final String label;
   final bool complete;
+  final bool current;
   final bool isLast;
+  final bool connectorComplete;
+  final bool connectorCurrent;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
+    final color =
+        complete
+            ? const Color(0xFF55C88B)
+            : current
+            ? const Color(0xFFD6B35F)
+            : const Color(0xFF64748B);
+
     return SizedBox(
-      height: isLast ? 27 : 35,
+      height: height,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 24,
+            width: 20,
             child: Column(
               children: [
-                Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color:
-                        complete
-                            ? const Color(0xFF31D158).withValues(alpha: .16)
-                            : Colors.transparent,
-                    border: Border.all(
-                      color:
-                          complete
-                              ? const Color(0xFF31D158)
-                              : Colors.white.withValues(alpha: .28),
-                    ),
-                  ),
-                  child:
-                      complete
-                          ? const Icon(
-                            Icons.check_rounded,
-                            color: Color(0xFF31D158),
-                            size: 12,
-                          )
-                          : null,
+                Icon(
+                  complete
+                      ? Icons.check_circle_rounded
+                      : current
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.circle_outlined,
+                  color: color,
+                  size: 17,
                 ),
                 if (!isLast)
                   Expanded(
                     child: Container(
                       width: 1,
-                      color: const Color(0xFFD8B15D).withValues(alpha: .42),
+                      color:
+                          connectorComplete
+                              ? const Color(0xFF55C88B).withValues(alpha: .72)
+                              : connectorCurrent
+                              ? const Color(0xFFD6B35F).withValues(alpha: .72)
+                              : const Color(0xFF334155),
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
+          const SizedBox(width: 8),
+          Expanded(
             child: Text(
               label,
               style: TextStyle(
                 color:
-                    complete
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: .56),
-                fontSize: 14,
-                fontWeight: complete ? FontWeight.w700 : FontWeight.w500,
+                    complete || current
+                        ? const Color(0xFFF5F7FA)
+                        : const Color(0xFF94A3B8),
+                fontSize: 13,
+                height: 1,
+                fontWeight: current ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ),
+          if (current)
+            Text(
+              'En proceso',
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _ConciergeMessage extends StatelessWidget {
-  const _ConciergeMessage();
+class _NotificationNote extends StatelessWidget {
+  const _NotificationNote();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: const Color(0xFF101C2D),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFFD8B15D).withValues(alpha: .1),
-            ),
-            child: const Icon(
-              Icons.support_agent_rounded,
-              color: Color(0xFFD8B15D),
-              size: 22,
+    return const Row(
+      children: [
+        Icon(
+          Icons.notifications_none_rounded,
+          color: Color(0xFFD6B35F),
+          size: 16,
+        ),
+        SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            'Te notificaremos cuando exista una actualización de tu solicitud',
+            style: TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 12,
+              height: 1.2,
             ),
           ),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Text(
-              'Nuestro equipo y el operador revisarán tu solicitud.\n\n'
-              'Te notificaremos automáticamente cuando exista un cambio.',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: .76),
-                fontSize: 13,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _PremiumActionButton extends StatefulWidget {
+class _PremiumActionButton extends StatelessWidget {
   const _PremiumActionButton({
     required this.label,
     required this.icon,
@@ -786,91 +1019,38 @@ class _PremiumActionButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_PremiumActionButton> createState() => _PremiumActionButtonState();
-}
-
-class _PremiumActionButtonState extends State<_PremiumActionButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: widget.onTap,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) => setState(() => _pressed = false),
-      child: AnimatedScale(
-        scale: _pressed ? 1.02 : 1,
-        duration: const Duration(milliseconds: 130),
-        child: Container(
-          height: 58,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFFF0D184), Color(0xFFD8A943)],
-            ),
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFFD8B15D).withValues(alpha: .14),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+    return SizedBox(
+      width: double.infinity,
+      height: 52,
+      child: Material(
+        color: const Color(0xFFD6B35F),
+        borderRadius: BorderRadius.circular(13),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(13),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(widget.icon, color: const Color(0xFF07111D), size: 22),
-              const SizedBox(width: 10),
+              Icon(icon, color: const Color(0xFF0B1521), size: 19),
+              const SizedBox(width: 9),
               Text(
-                widget.label,
+                label,
                 style: const TextStyle(
-                  color: Color(0xFF07111D),
-                  fontSize: 16,
+                  color: Color(0xFF0B1521),
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               const Icon(
                 Icons.arrow_forward_rounded,
-                color: Color(0xFF07111D),
-                size: 19,
+                color: Color(0xFF0B1521),
+                size: 17,
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ConciergeVisualButton extends StatelessWidget {
-  const _ConciergeVisualButton();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 56,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: const Color(0xFFD8B15D).withValues(alpha: .7),
-        ),
-      ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.headset_mic_outlined, color: Color(0xFFD8B15D), size: 21),
-          SizedBox(width: 10),
-          Text(
-            'Contactar Concierge',
-            style: TextStyle(
-              color: Color(0xFFD8B15D),
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
       ),
     );
   }

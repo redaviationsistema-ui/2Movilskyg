@@ -139,6 +139,60 @@ void main() {
     );
   });
 
+  test('groups only consecutive records with equal state and content', () {
+    final records = [
+      event({'id': 1, 'created_at': '2026-10-14T15:00:00Z'}),
+      event({'id': 2, 'created_at': '2026-10-14T14:00:00Z'}),
+      event({
+        'id': 3,
+        'title': 'Abordaje iniciado',
+        'status': 'boarding',
+        'created_at': '2026-10-14T13:00:00Z',
+      }),
+      event({'id': 4, 'created_at': '2026-10-14T12:00:00Z'}),
+    ];
+    final groups = groupConsecutiveTrackingEvents(records);
+    expect(groups, hasLength(3));
+    expect(groups.first.count, 2);
+    expect(groups.first.latest.id, '1');
+    expect(groups.last.count, 1);
+    expect(records, hasLength(4));
+  });
+
+  test(
+    'progress requires confirmed milestones and separates release from flight',
+    () {
+      expect(trackingProgressStage(tracking([event({})])), 0);
+      expect(
+        trackingProgressStage(tracking([event({})], status: 'in_flight')),
+        2,
+      );
+      expect(
+        trackingProgressStage(
+          tracking([
+            event({}),
+            event({
+              'id': 2,
+              'title': 'Salida confirmada',
+              'status': 'en_vuelo',
+              'description': '',
+              'created_at': '2026-10-14T16:00:00Z',
+            }),
+          ]),
+        ),
+        2,
+      );
+      expect(
+        trackingProgressStage(tracking([], status: 'future_state')),
+        isNull,
+      );
+      expect(
+        trackingProgressStage(tracking([], status: 'arrival_confirmed')),
+        3,
+      );
+    },
+  );
+
   test(
     'independent flight update corroborates ambiguous operation but old release does not override it',
     () {

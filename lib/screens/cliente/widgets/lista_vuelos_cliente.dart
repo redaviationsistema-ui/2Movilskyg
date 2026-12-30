@@ -14,9 +14,8 @@ import '../../../models/aeronave.dart';
 import '../../../models/aeropuerto.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
-import '../../../providers/proveedor_notificaciones_empty_legs.dart';
-import '../empty_legs/pantalla_notificaciones_empty_legs.dart';
 import '../../../services/servicio_aeropuertos.dart';
+import '../empty_legs/empty_leg_components.dart';
 import '../tema_cliente.dart';
 import '../views/pantalla_detalle_aeronave_cliente.dart';
 import '../views/pantalla_concierge_cliente.dart';
@@ -76,7 +75,7 @@ class ClientFlightPrimaryAction {
       type == ClientFlightPrimaryActionType.summary;
 }
 
-/// Resolves the one primary CTA shared by every card in "Tus vuelos".
+/// Resolves the one primary CTA shared by every charter card.
 ClientFlightPrimaryAction resolveClientFlightPrimaryAction(
   Map<String, dynamic> request, {
   bool allowTracking = true,
@@ -211,7 +210,6 @@ class ClientFlightsList extends StatefulWidget {
     required this.description,
     this.showBackButton = true,
     this.onOpenSearch,
-    this.onOpenEmptyLegBookings,
     this.onOpenContract,
     this.onOpenPayment,
     this.onCommercialAccessRequired,
@@ -222,7 +220,6 @@ class ClientFlightsList extends StatefulWidget {
   final String description;
   final bool showBackButton;
   final VoidCallback? onOpenSearch;
-  final VoidCallback? onOpenEmptyLegBookings;
   final ValueChanged<Map<String, dynamic>>? onOpenContract;
   final ValueChanged<Map<String, dynamic>>? onOpenPayment;
   final VoidCallback? onCommercialAccessRequired;
@@ -297,7 +294,7 @@ class _ClientFlightsListState extends State<ClientFlightsList>
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: false,
-      barrierLabel: 'Guía de Tus vuelos',
+      barrierLabel: 'Guía de Mis vuelos chárter',
       barrierColor: Colors.black.withValues(alpha: .82),
       transitionDuration: const Duration(milliseconds: 360),
       pageBuilder:
@@ -351,12 +348,21 @@ class _ClientFlightsListState extends State<ClientFlightsList>
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ReservationProvider>();
-    final allRequests = provider.flightRequests;
+    final allRequests = _uniqueClientFlightRecords(provider.flightRequests);
     final upcomingRequests = _filterRequestsForTab(
       allRequests,
       _TripTab.upcoming,
     );
-    final nextFlight = upcomingRequests.isEmpty ? null : upcomingRequests.first;
+    final now = DateTime.now();
+    final futureFlights = upcomingRequests.where((request) {
+      final departure = _requestDepartureDate(request);
+      return departure != null && !departure.isBefore(now);
+    });
+    final activePastFlights = upcomingRequests.where(
+      (request) => _hasPastActiveDeparture(request),
+    );
+    final nextFlight =
+        futureFlights.firstOrNull ?? activePastFlights.firstOrNull;
     final tabRequests = _filterRequests(allRequests);
     final featuredFlightIsVisible =
         _activeTab == _TripTab.upcoming && nextFlight != null;
@@ -372,125 +378,128 @@ class _ClientFlightsListState extends State<ClientFlightsList>
     final bottomInset = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF08111E),
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: const Color(0xFFD7B15D),
-          backgroundColor: const Color(0xFF101C2D),
-          onRefresh: () => provider.loadClientWorkspaceData(force: true),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(
-              parent: BouncingScrollPhysics(),
-            ),
-            padding: EdgeInsets.fromLTRB(20, 14, 20, 30 + bottomInset),
-            children: [
-              _FlightsReveal(
-                order: 0,
-                child: _PremiumFlightsHeader(
-                  heading: widget.heading,
-                  description: widget.description,
-                  flightCount: allRequests.length,
-                  showBackButton: widget.showBackButton,
-                  onBack: () => Navigator.pop(context),
-                  onNotifications: () => openEmptyLegNotifications(context),
-                ),
+      backgroundColor: EmptyLegDesignTokens.background,
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0, .58, 1],
+            colors: [
+              EmptyLegDesignTokens.backgroundRaised,
+              EmptyLegDesignTokens.background,
+              EmptyLegDesignTokens.background,
+            ],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            color: EmptyLegDesignTokens.accent,
+            backgroundColor: EmptyLegDesignTokens.surface,
+            onRefresh: () => provider.loadClientWorkspaceData(force: true),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
               ),
-              if (widget.onOpenEmptyLegBookings != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: OutlinedButton.icon(
-                    onPressed: widget.onOpenEmptyLegBookings,
-                    icon: const Icon(Icons.flight_takeoff),
-                    label: const Text('Mis apartados Empty Legs'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFD7B15D),
+              padding: EdgeInsets.fromLTRB(20, 14, 20, 30 + bottomInset),
+              children: [
+                _FlightsReveal(
+                  order: 0,
+                  child: _PremiumFlightsHeader(
+                    heading: widget.heading,
+                    description: widget.description,
+                    flightCount: allRequests.length,
+                    showBackButton: widget.showBackButton,
+                    onBack: () => Navigator.pop(context),
+                  ),
+                ),
+                if (featuredFlightIsVisible) ...[
+                  const SizedBox(height: 18),
+                  _FlightsReveal(
+                    order: 1,
+                    child: _NextFlightHero(
+                      request: nextFlight,
+                      airportNames: _airportNames,
+                      airportDetails: _airportDetails,
+                      aircraftFleet: provider.aircraftFleet,
+                      onTap:
+                          () => _openPrimaryFlightAction(
+                            provider,
+                            nextFlight,
+                            allowTracking: false,
+                          ),
                     ),
                   ),
-                ),
-              if (featuredFlightIsVisible) ...[
+                ],
+                if (_shouldShowWorkspaceAlert(provider.workspaceMessage)) ...[
+                  const SizedBox(height: 14),
+                  _FlightsReveal(
+                    order: 2,
+                    child: _WorkspaceAlert(
+                      message: provider.workspaceMessage,
+                      loading: provider.isLoadingWorkspace,
+                      onRefresh:
+                          () => provider.loadClientWorkspaceData(force: true),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 _FlightsReveal(
-                  order: 1,
-                  child: _NextFlightHero(
-                    request: nextFlight,
-                    airportNames: _airportNames,
-                    airportDetails: _airportDetails,
-                    aircraftFleet: provider.aircraftFleet,
-                    onTap:
-                        () => _openPrimaryFlightAction(
-                          provider,
-                          nextFlight,
-                          allowTracking: false,
-                        ),
+                  order: 3,
+                  child: _PremiumTripTabs(
+                    tabs: _availableTabs,
+                    activeTab: _activeTab,
+                    onChanged: (tab) => setState(() => _activeTab = tab),
                   ),
                 ),
-              ],
-              if (_shouldShowWorkspaceAlert(provider.workspaceMessage)) ...[
-                const SizedBox(height: 14),
-                _FlightsReveal(
-                  order: 2,
-                  child: _WorkspaceAlert(
-                    message: provider.workspaceMessage,
-                    loading: provider.isLoadingWorkspace,
-                    onRefresh:
-                        () => provider.loadClientWorkspaceData(force: true),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              _FlightsReveal(
-                order: 3,
-                child: _PremiumTripTabs(
-                  tabs: _availableTabs,
-                  activeTab: _activeTab,
-                  onChanged: (tab) => setState(() => _activeTab = tab),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (provider.isLoadingWorkspace && allRequests.isEmpty)
-                const _FlightsReveal(order: 4, child: _MinimalLoadingCard())
-              else if (showEmptyState)
-                _FlightsReveal(
-                  order: 4,
-                  child: _EmptyFlightsPanel(tab: _activeTab),
-                )
-              else
-                ...filteredRequests.asMap().entries.map(
-                  (entry) => TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: 1),
-                    duration: Duration(milliseconds: 360 + entry.key * 70),
-                    curve: Curves.easeOutCubic,
-                    builder:
-                        (context, value, child) => Opacity(
-                          opacity: value,
-                          child: Transform.translate(
-                            offset: Offset(0, 28 * (1 - value)),
-                            child: child,
+                const SizedBox(height: 16),
+                if (provider.isLoadingWorkspace && allRequests.isEmpty)
+                  const _FlightsReveal(order: 4, child: _MinimalLoadingCard())
+                else if (showEmptyState)
+                  _FlightsReveal(
+                    order: 4,
+                    child: _EmptyFlightsPanel(tab: _activeTab),
+                  )
+                else
+                  ...filteredRequests.asMap().entries.map(
+                    (entry) => TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: Duration(milliseconds: 360 + entry.key * 70),
+                      curve: Curves.easeOutCubic,
+                      builder:
+                          (context, value, child) => Opacity(
+                            opacity: value,
+                            child: Transform.translate(
+                              offset: Offset(0, 28 * (1 - value)),
+                              child: child,
+                            ),
                           ),
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 18),
+                        child: _CompactReservationRow(
+                          request: entry.value,
+                          aircraftFleet: provider.aircraftFleet,
+                          airportNames: _airportNames,
+                          airportDetails: _airportDetails,
+                          tab: _activeTab,
+                          onTap:
+                              () => _openPrimaryFlightAction(
+                                provider,
+                                entry.value,
+                              ),
+                          onMenu: () => _showFlightMenu(entry.value),
                         ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 18),
-                      child: _CompactReservationRow(
-                        request: entry.value,
-                        aircraftFleet: provider.aircraftFleet,
-                        airportNames: _airportNames,
-                        airportDetails: _airportDetails,
-                        tab: _activeTab,
-                        onTap:
-                            () =>
-                                _openPrimaryFlightAction(provider, entry.value),
-                        onMenu: () => _showFlightMenu(entry.value),
                       ),
                     ),
                   ),
+                const SizedBox(height: 2),
+                _FlightsReveal(
+                  order: 5,
+                  child: _NewFlightButton(onTap: widget.onOpenSearch),
                 ),
-              const SizedBox(height: 2),
-              _FlightsReveal(
-                order: 5,
-                child: _NewFlightButton(onTap: widget.onOpenSearch),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1024,11 +1033,8 @@ class _LuxuryFlightDetailSheet extends StatelessWidget {
                           const _SheetSectionTitle('Acciones'),
                           const SizedBox(height: 14),
                           _FlightActionsGrid(
-                            conciergeEnabled: conciergeEnabled,
                             contractEnabled: contractEnabled,
                             paymentEnabled: paymentEnabled,
-                            onConcierge: onConcierge,
-                            onAircraft: onAircraft,
                             onContract: onContract,
                             onPayment: onPayment,
                           ),
@@ -1620,32 +1626,20 @@ class _FlightReadyCard extends StatelessWidget {
 
 class _FlightActionsGrid extends StatelessWidget {
   const _FlightActionsGrid({
-    required this.conciergeEnabled,
     required this.contractEnabled,
     required this.paymentEnabled,
-    required this.onConcierge,
-    required this.onAircraft,
     required this.onContract,
     required this.onPayment,
   });
 
-  final bool conciergeEnabled;
   final bool contractEnabled;
   final bool paymentEnabled;
-  final VoidCallback onConcierge;
-  final VoidCallback onAircraft;
   final VoidCallback onContract;
   final VoidCallback onPayment;
 
   @override
   Widget build(BuildContext context) {
     final actions = [
-      (
-        Icons.support_agent_rounded,
-        'Concierge',
-        conciergeEnabled ? onConcierge : null,
-      ),
-      (Icons.flight_rounded, 'Aeronave', onAircraft),
       (
         Icons.description_outlined,
         'Contrato',
@@ -2094,7 +2088,6 @@ class _PremiumFlightsHeader extends StatelessWidget {
     required this.flightCount,
     required this.showBackButton,
     required this.onBack,
-    required this.onNotifications,
   });
 
   final String heading;
@@ -2102,7 +2095,6 @@ class _PremiumFlightsHeader extends StatelessWidget {
   final int flightCount;
   final bool showBackButton;
   final VoidCallback onBack;
-  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -2116,7 +2108,7 @@ class _PremiumFlightsHeader extends StatelessWidget {
                 onPressed: onBack,
                 style: IconButton.styleFrom(
                   foregroundColor: Colors.white,
-                  backgroundColor: const Color(0xFF101C2D),
+                  backgroundColor: EmptyLegDesignTokens.surface,
                 ),
                 icon: const Icon(Icons.arrow_back_rounded),
               ),
@@ -2134,7 +2126,7 @@ class _PremiumFlightsHeader extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF101C2D),
+                color: EmptyLegDesignTokens.surface,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
                   color: const Color(0xFFD7B15D).withValues(alpha: .28),
@@ -2147,54 +2139,6 @@ class _PremiumFlightsHeader extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
                 ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: 'Notificaciones',
-              onPressed: onNotifications,
-              style: IconButton.styleFrom(
-                foregroundColor: const Color(0xFFD7B15D),
-                backgroundColor: const Color(0xFF101C2D),
-                minimumSize: const Size(44, 44),
-              ),
-              icon: Builder(
-                builder: (context) {
-                  final unread =
-                      Provider.of<EmptyLegNotificationProvider?>(
-                        context,
-                      )?.unreadCount;
-                  return Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      const Icon(Icons.notifications_none_rounded, size: 24),
-                      if ((unread ?? 0) > 0)
-                        Positioned(
-                          right: -8,
-                          top: -7,
-                          child: Container(
-                            padding: const EdgeInsets.all(3),
-                            constraints: const BoxConstraints(
-                              minWidth: 16,
-                              minHeight: 16,
-                            ),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFB74141),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              unread! > 99 ? '99+' : '$unread',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  );
-                },
               ),
             ),
           ],
@@ -2261,7 +2205,7 @@ class _NextFlightHero extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: const Color(0xFF101C2D),
+            color: EmptyLegDesignTokens.surface,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: Colors.white.withValues(alpha: .08)),
           ),
@@ -2285,12 +2229,14 @@ class _NextFlightHero extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'PRÓXIMO VUELO',
+                                  _hasPastActiveDeparture(request)
+                                      ? 'SEGUIMIENTO ACTIVO'
+                                      : 'PRÓXIMO VUELO',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     color: Color(0xFFD7B15D),
                                     fontSize: 10,
                                     fontWeight: FontWeight.w900,
@@ -2341,7 +2287,7 @@ class _NextFlightHero extends StatelessWidget {
                           if (_hasPastActiveDeparture(request)) ...[
                             const SizedBox(height: 5),
                             const Text(
-                              'Fecha programada pasada · estado aún activo',
+                              'Seguimiento activo · fecha programada pasada',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -2788,146 +2734,159 @@ class _CompactReservationRow extends StatelessWidget {
             : 'Ver detalles';
 
     return Material(
-      color: const Color(0xFF102235),
+      color: Colors.transparent,
       borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 84,
-                height: 104,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
-                  child: _PremiumJetImage(imageUrl: imageUrl),
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              EmptyLegDesignTokens.raisedSurface,
+              EmptyLegDesignTokens.surface,
+            ],
+          ),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 84,
+                  height: 104,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: _PremiumJetImage(imageUrl: imageUrl),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: _PremiumStatusPill(
-                            meta: status,
-                            compact: true,
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: _PremiumStatusPill(
+                              meta: status,
+                              compact: true,
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Más opciones',
-                          onPressed: onMenu,
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 34,
-                            minHeight: 30,
+                          IconButton(
+                            tooltip: 'Más opciones',
+                            onPressed: onMenu,
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 34,
+                              minHeight: 30,
+                            ),
+                            icon: Icon(
+                              Icons.more_horiz_rounded,
+                              color: Colors.white.withValues(alpha: .65),
+                            ),
                           ),
-                          icon: Icon(
-                            Icons.more_horiz_rounded,
-                            color: Colors.white.withValues(alpha: .65),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _compactItineraryRouteLabel(
-                        request,
-                        airportNames: airportNames,
-                        airportDetails: airportDetails,
+                        ],
                       ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFFF5F7FA),
-                        fontSize: 14,
-                        height: 1.15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 7),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 5,
-                      children: [
-                        _ReservationMetadata(
-                          icon: Icons.calendar_month_outlined,
-                          value: _departureCopy(request),
-                        ),
-                        _ReservationMetadata(
-                          icon: Icons.people_outline_rounded,
-                          value: formatClientPassengerCompactLabel(request),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    _ReservationMetadata(
-                      icon: Icons.flight_rounded,
-                      value: _aircraftLabel(request),
-                    ),
-                    if (hasPastActiveDeparture) ...[
-                      const SizedBox(height: 5),
-                      const Text(
-                        'Fecha programada pasada · estado aún activo',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Color(0xFFFFD56A),
-                          fontSize: 10,
-                          height: 1.2,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                    if (cancellationReason.isNotEmpty) ...[
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 4),
                       Text(
-                        'Motivo de cancelación: $cancellationReason',
+                        _compactItineraryRouteLabel(
+                          request,
+                          airportNames: airportNames,
+                          airportDetails: airportDetails,
+                        ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Color(0xFFFF8A80),
-                          fontSize: 10.5,
-                          height: 1.2,
+                          color: Color(0xFFF5F7FA),
+                          fontSize: 14,
+                          height: 1.15,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 7),
-                    Row(
-                      children: [
-                        Text(
-                          actionLabel,
+                      const SizedBox(height: 7),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 5,
+                        children: [
+                          _ReservationMetadata(
+                            icon: Icons.calendar_month_outlined,
+                            value: _departureCopy(request),
+                          ),
+                          _ReservationMetadata(
+                            icon: Icons.people_outline_rounded,
+                            value: formatClientPassengerCompactLabel(request),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      _ReservationMetadata(
+                        icon: Icons.flight_rounded,
+                        value: _aircraftLabel(request),
+                      ),
+                      if (hasPastActiveDeparture) ...[
+                        const SizedBox(height: 5),
+                        const Text(
+                          'Seguimiento activo · fecha programada pasada',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
+                            color: Color(0xFFFFD56A),
+                            fontSize: 10,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                      if (cancellationReason.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          'Motivo de cancelación: $cancellationReason',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFFF8A80),
+                            fontSize: 10.5,
+                            height: 1.2,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 7),
+                      Row(
+                        children: [
+                          Text(
+                            actionLabel,
+                            style: TextStyle(
+                              color:
+                                  isCancelled
+                                      ? const Color(0xFFFF8A80)
+                                      : const Color(0xFFD6B477),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 14,
                             color:
                                 isCancelled
                                     ? const Color(0xFFFF8A80)
                                     : const Color(0xFFD6B477),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.arrow_forward_rounded,
-                          size: 14,
-                          color:
-                              isCancelled
-                                  ? const Color(0xFFFF8A80)
-                                  : const Color(0xFFD6B477),
-                        ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -4837,7 +4796,8 @@ _WorkflowMeta _statusMeta(Map<String, dynamic> request) {
     label: _backendWorkflowLabel(request, workflowId),
     nextAction: _backendNextStep(request, workflowId),
     progress: _backendProgress(request, workflowId),
-    toneOverride: _isFinanciallyRefunded(request) ? _WorkflowTone.pending : null,
+    toneOverride:
+        _isFinanciallyRefunded(request) ? _WorkflowTone.pending : null,
   );
 }
 
@@ -4919,6 +4879,9 @@ String _backendWorkflowLabel(Map<String, dynamic> request, String workflowId) {
   if (workflowId == 'tracking_live') {
     return 'Seguimiento operativo activo';
   }
+  if (workflowId == 'provider_accepted') {
+    return 'Aceptado por el proveedor';
+  }
   final explicitLabel = _firstText([
     request['workflow_label'],
     request['workflow_status_label'],
@@ -4939,10 +4902,10 @@ String _backendWorkflowLabel(Map<String, dynamic> request, String workflowId) {
   return clientWorkflowLabelForStage(workflowId, fallback: 'Reserva');
 }
 
-bool _isFinanciallyRefunded(Map<String, dynamic> request) =>
-    const {'refunded', 'partially_refunded'}.contains(
-      _clientFinancialStatus(request),
-    );
+bool _isFinanciallyRefunded(Map<String, dynamic> request) => const {
+  'refunded',
+  'partially_refunded',
+}.contains(_clientFinancialStatus(request));
 
 String _clientFinancialStatus(Map<String, dynamic> request) {
   final reservation =
@@ -5256,12 +5219,30 @@ bool _sameClientFlightRecord(
       firstReservationId == secondReservationId;
 }
 
+List<Map<String, dynamic>> _uniqueClientFlightRecords(
+  Iterable<Map<String, dynamic>> records,
+) {
+  final unique = <Map<String, dynamic>>[];
+  for (final record in records) {
+    if (unique.any((existing) => _sameClientFlightRecord(existing, record))) {
+      continue;
+    }
+    unique.add(record);
+  }
+  return unique;
+}
+
 bool _hasPastActiveDeparture(Map<String, dynamic> request) {
   final departure = _requestDepartureDate(request);
   return !_statusMeta(request).isClosed &&
+      _isOperationalTrackingActive(request) &&
       departure != null &&
       departure.isBefore(DateTime.now());
 }
+
+bool _isOperationalTrackingActive(Map<String, dynamic> request) =>
+    _workflowStageId(_resolvedWorkflowStage(request)) == 'tracking_live' ||
+    isClientFlightInOperation(request);
 
 DateTime? _requestDepartureDate(Map<String, dynamic> request) {
   final raw =
@@ -5531,7 +5512,55 @@ String _compactItineraryRouteLabel(
         );
         return '$origin → $destination';
       }).toList();
+  if (_isRoundTripItinerary(request, routeSegments)) {
+    final outbound = routeSegments.first;
+    final origin = _compactRouteLocation(
+      outbound.origin,
+      airportNames: airportNames,
+      airportDetails: airportDetails,
+      fallbackLabel: 'Origen por confirmar',
+    );
+    final destination = _compactRouteLocation(
+      outbound.destination,
+      airportNames: airportNames,
+      airportDetails: airportDetails,
+      fallbackLabel: 'Destino por confirmar',
+    );
+    return '$origin ↔ $destination\nIda y vuelta';
+  }
   return labels.join(' · ');
+}
+
+bool _isRoundTripItinerary(
+  Map<String, dynamic> request,
+  List<_ItinerarySegment> segments,
+) {
+  final reservation = _nestedMap(request['reservation']);
+  final flightRequest = _nestedMap(request['flight_request']);
+  final explicitTripType = [
+    request['trip_type'],
+    request['tripType'],
+    request['trip_type_label'],
+    request['trip_label'],
+    reservation['trip_type'],
+    flightRequest['trip_type'],
+  ].map((value) => value?.toString().trim().toLowerCase() ?? '');
+  if (explicitTripType.any(
+    (value) => const {
+      'round_trip',
+      'round-trip',
+      'round trip',
+      'ida y vuelta',
+      'redondo',
+    }.contains(value),
+  )) {
+    return true;
+  }
+  if (segments.length != 2) return false;
+  final outbound = segments.first;
+  final inbound = segments.last;
+  return outbound.origin.toUpperCase() == inbound.destination.toUpperCase() &&
+      outbound.destination.toUpperCase() == inbound.origin.toUpperCase();
 }
 
 String _compactRouteLocation(
@@ -6461,11 +6490,11 @@ class _FlightsFirstVisitGuideState extends State<_FlightsFirstVisitGuide> {
       eyebrow: 'NAVEGACIÓN',
       title: 'Muévete con\nfacilidad.',
       description:
-          'Busca un nuevo vuelo, revisa tus reservas o administra tu perfil desde la barra inferior.',
+          'Busca un vuelo, consulta tus vuelos chárter o administra tu perfil desde la barra inferior.',
       icon: Icons.explore_outlined,
       bullets: [
         (Icons.search_rounded, 'Buscar'),
-        (Icons.flight_takeoff_rounded, 'Reservas'),
+        (Icons.flight_takeoff_rounded, 'Chárter'),
         (Icons.person_outline_rounded, 'Perfil'),
       ],
     ),

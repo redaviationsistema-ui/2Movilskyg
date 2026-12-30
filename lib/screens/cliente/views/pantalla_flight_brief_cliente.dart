@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/cliente_api.dart';
-import '../../../core/client_workflow_status.dart';
 import '../../../models/client_operation_tracking.dart';
 import '../../../models/flight_brief.dart';
 import '../tema_cliente.dart';
@@ -163,7 +162,7 @@ class _ClientFlightBriefScreenState extends State<ClientFlightBriefScreen>
     final brief = _brief;
     return Scaffold(
       key: _scaffoldKey,
-      backgroundColor: const Color(0xFF071321),
+      backgroundColor: const Color(0xFF091523),
       drawerScrimColor: Colors.black.withValues(alpha: .58),
       endDrawerEnableOpenDragGesture: false,
       endDrawer: _FlightActionsDrawer(
@@ -182,7 +181,7 @@ class _ClientFlightBriefScreenState extends State<ClientFlightBriefScreen>
                 : null,
       ),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF071321),
+        backgroundColor: const Color(0xFF091523),
         foregroundColor: ClientThemeColors.text,
         elevation: 0,
         title: Column(
@@ -253,8 +252,8 @@ class _ClientFlightBriefScreenState extends State<ClientFlightBriefScreen>
                         )
                       else if (brief != null) ...[
                         _FlightHero(brief: brief),
-                        const SizedBox(height: 16),
-                        _RouteSummary(
+                        const SizedBox(height: 8),
+                        _SharedFlightDetails(
                           brief: brief,
                           flightRequest: widget.flightRequest,
                         ),
@@ -263,13 +262,6 @@ class _ClientFlightBriefScreenState extends State<ClientFlightBriefScreen>
                           brief: brief,
                           onOpenMaps: _openUrl,
                         ),
-                        _PreparationSection(brief: brief),
-                        if (brief.crew.assigned) ...[
-                          const SizedBox(height: 12),
-                          _CrewSection(brief: brief),
-                        ],
-                        const SizedBox(height: 12),
-                        _NextStepPanel(brief: brief),
                         if (brief.services.values.any(
                           (service) => service.requested,
                         )) ...[
@@ -836,7 +828,7 @@ class _FlightBriefUnavailable extends StatelessWidget {
         const Icon(Icons.lock_clock_outlined, color: _briefGold, size: 30),
         const SizedBox(height: 14),
         const Text(
-          'Flight Brief disponible después de confirmar el pago.',
+          'La información del vuelo estará disponible después de confirmar el pago.',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
@@ -888,86 +880,28 @@ class _FlightHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final phase = _FlightPhase.fromBrief(brief);
-    final preparation = _PreparationState.fromBrief(brief);
-    final status =
-        phase.isCancelled
-            ? 'CANCELADO'
-            : phase.isInFlight
-            ? 'EN OPERACIÓN'
-            : phase.isFinalized
-            ? 'FINALIZADO'
-            : brief.readiness.ready
-            ? 'LISTO PARA SALIDA'
-            : preparation.isActive
-            ? 'EN PREPARACIÓN'
-            : _operationStatusLabel(brief);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Stack(
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF142536),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0x1FFFFFFF)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Positioned.fill(
-            child: _AircraftImage(
-              imageUrl: brief.aircraft.imageUrl,
-              model: brief.aircraft.model,
-            ),
-          ),
-          const Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                  colors: [Color(0x65071321), Color(0xF2071321)],
-                ),
+          const Icon(Icons.circle, color: _briefGold, size: 10),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              _travelCopy(phase.title, brief.legs.length > 1),
+              style: const TextStyle(
+                color: Color(0xFFF4F6F9),
+                fontSize: 17,
+                height: 1.3,
+                fontWeight: FontWeight.w600,
               ),
-            ),
-          ),
-          Container(
-            constraints: const BoxConstraints(minHeight: 210),
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Expanded(
-                      child: Text('FLIGHT BRIEF', style: _eyebrowStyle),
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        status,
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          color: _briefGold,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  _travelCopy(phase.title, brief.legs.length > 1),
-                  style: const TextStyle(
-                    color: Color(0xFFF5F7FA),
-                    fontSize: 25,
-                    height: 1.12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  phase.subtitle,
-                  style: const TextStyle(
-                    color: Color(0xFFD7E0E8),
-                    height: 1.4,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -976,54 +910,16 @@ class _FlightHero extends StatelessWidget {
   }
 }
 
-class _AircraftImage extends StatelessWidget {
-  const _AircraftImage({required this.imageUrl, required this.model});
-
-  final String imageUrl;
-  final String model;
-
-  @override
-  Widget build(BuildContext context) {
-    if (imageUrl.isEmpty) return _AircraftFallback(model: model);
-
-    return Image.network(
-      imageUrl,
-      fit: BoxFit.cover,
-      loadingBuilder:
-          (context, child, progress) =>
-              progress == null ? child : _AircraftFallback(model: model),
-      errorBuilder: (_, __, ___) => _AircraftFallback(model: model),
-    );
-  }
-}
-
-class _AircraftFallback extends StatelessWidget {
-  const _AircraftFallback({required this.model});
-  final String model;
-  @override
-  Widget build(BuildContext context) => const DecoratedBox(
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        colors: [Color(0xFF172D42), Color(0xFF071321)],
-        begin: Alignment.topRight,
-        end: Alignment.bottomLeft,
-      ),
-    ),
-  );
-}
-
-class _RouteSummary extends StatelessWidget {
-  const _RouteSummary({required this.brief, required this.flightRequest});
+class _SharedFlightDetails extends StatelessWidget {
+  const _SharedFlightDetails({
+    required this.brief,
+    required this.flightRequest,
+  });
   final FlightBrief brief;
   final Map<String, dynamic>? flightRequest;
 
   @override
   Widget build(BuildContext context) {
-    final first = brief.legs.firstOrNull;
-    final origin = first?.origin ?? brief.departure;
-    final destination = first?.destination ?? brief.arrival;
-    String airportCode(FlightBriefLocation location, String fallback) =>
-        _value(location.code, fallback: _value(fallback));
     String passengers = 'Por confirmar';
     for (final key in ['passengers', 'passenger_count', 'pax', 'seats']) {
       final count = int.tryParse(flightRequest?[key]?.toString() ?? '');
@@ -1036,86 +932,32 @@ class _RouteSummary extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (brief.legs.length > 1) ...[
-            Text(
-              'PRIMER TRAMO · ${brief.legs.length} TRAMOS',
-              style: _eyebrowStyle,
-            ),
-            const SizedBox(height: 12),
-          ],
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const Text('DETALLES DEL VUELO', style: _eyebrowStyle),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
             children: [
-              Expanded(
-                child: _SummaryAirport(
-                  code: airportCode(
-                    origin,
-                    first == null ? brief.flight.origin : '',
-                  ),
-                  city: origin.city,
+              _SharedFact(
+                icon: Icons.people_outline,
+                label: 'PASAJEROS',
+                value: passengers,
+              ),
+              _SharedFact(
+                icon: Icons.flight_outlined,
+                label: 'AERONAVE',
+                value: _value(
+                  brief.aircraft.model,
+                  fallback: _value(brief.flight.aircraft),
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                child: Icon(
-                  Icons.flight_takeoff_rounded,
-                  color: _briefGold,
-                  size: 22,
+              if (brief.flight.durationHours != null)
+                _SharedFact(
+                  icon: Icons.timelapse,
+                  label: 'DURACIÓN TOTAL',
+                  value: _durationLabel(brief.flight.durationHours),
                 ),
-              ),
-              Expanded(
-                child: _SummaryAirport(
-                  code: airportCode(
-                    destination,
-                    first == null ? brief.flight.destination : '',
-                  ),
-                  city: destination.city,
-                  alignRight: true,
-                ),
-              ),
             ],
-          ),
-          const SizedBox(height: 18),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SummaryFact(
-                  icon: Icons.schedule_outlined,
-                  label: 'SALIDA',
-                  value: _dateTimeLabel(
-                    first?.departureAt ??
-                        (first == null ? brief.flight.departureAt : null),
-                  ),
-                ),
-                _SummaryFact(
-                  icon: Icons.people_outline,
-                  label: 'PASAJEROS',
-                  value: passengers,
-                ),
-                _SummaryFact(
-                  icon: Icons.flight_outlined,
-                  label: 'AERONAVE',
-                  value: _value(
-                    brief.aircraft.model,
-                    fallback: _value(brief.flight.aircraft),
-                  ),
-                ),
-                if (brief.flight.arrivalAt != null)
-                  _SummaryFact(
-                    icon: Icons.flight_land_outlined,
-                    label: 'LLEGADA',
-                    value: _dateTimeLabel(brief.flight.arrivalAt),
-                  ),
-                if (brief.flight.durationHours != null)
-                  _SummaryFact(
-                    icon: Icons.timelapse,
-                    label: 'DURACIÓN',
-                    value: _durationLabel(brief.flight.durationHours),
-                  ),
-              ],
-            ),
           ),
         ],
       ),
@@ -1123,36 +965,8 @@ class _RouteSummary extends StatelessWidget {
   }
 }
 
-class _SummaryAirport extends StatelessWidget {
-  const _SummaryAirport({
-    required this.code,
-    required this.city,
-    this.alignRight = false,
-  });
-  final String code;
-  final String city;
-  final bool alignRight;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment:
-        alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-    children: [
-      Text(
-        code,
-        style: const TextStyle(
-          color: Color(0xFFF5F7FA),
-          fontSize: 24,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      if (city.isNotEmpty)
-        Text(city, style: const TextStyle(color: _briefMuted, fontSize: 12)),
-    ],
-  );
-}
-
-class _SummaryFact extends StatelessWidget {
-  const _SummaryFact({
+class _SharedFact extends StatelessWidget {
+  const _SharedFact({
     required this.icon,
     required this.label,
     required this.value,
@@ -1161,33 +975,30 @@ class _SummaryFact extends StatelessWidget {
   final String label;
   final String value;
   @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(maxWidth: 260),
-    padding: const EdgeInsets.only(right: 16),
-    margin: const EdgeInsets.only(right: 16),
-    decoration: const BoxDecoration(
-      border: Border(right: BorderSide(color: Color(0x1FFFFFFF))),
-    ),
-    child: Column(
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minWidth: 120, maxWidth: 250),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: _briefGold, size: 14),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(label, style: _eyebrowStyle.copyWith(fontSize: 9)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          value,
-          style: const TextStyle(
-            color: Color(0xFFF5F7FA),
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+        Icon(icon, color: _briefGold, size: 17),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: _eyebrowStyle.copyWith(fontSize: 9)),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                softWrap: true,
+                style: const TextStyle(
+                  color: Color(0xFFF4F6F9),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -1201,13 +1012,15 @@ class _ItinerarySection extends StatelessWidget {
   final List<FlightBriefLeg> legs;
 
   @override
-  Widget build(BuildContext context) => _BriefSection(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 4),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
-          spacing: 12,
+          spacing: 10,
           runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             const Text('ITINERARIO', style: _eyebrowStyle),
             Text(
@@ -1216,23 +1029,23 @@ class _ItinerarySection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         if (legs.isEmpty)
-          const Text(
-            'Itinerario por confirmar',
-            style: TextStyle(color: _briefMuted),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF142536),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Text(
+              'Itinerario por confirmar',
+              style: TextStyle(color: _briefMuted),
+            ),
           ),
         for (var index = 0; index < legs.length; index++) ...[
-          _ItineraryLegItem(
-            leg: legs[index],
-            index: index,
-            totalLegs: legs.length,
-          ),
-          if (index != legs.length - 1) ...[
-            const SizedBox(height: 16),
-            const Divider(height: 1, color: Color(0x1FFFFFFF)),
-            const SizedBox(height: 16),
-          ],
+          _ItineraryLegItem(leg: legs[index], index: index, legs: legs),
+          if (index != legs.length - 1) const SizedBox(height: 10),
         ],
       ],
     ),
@@ -1243,83 +1056,128 @@ class _ItineraryLegItem extends StatelessWidget {
   const _ItineraryLegItem({
     required this.leg,
     required this.index,
-    required this.totalLegs,
+    required this.legs,
   });
   final FlightBriefLeg leg;
   final int index;
-  final int totalLegs;
+  final List<FlightBriefLeg> legs;
+
+  String get _direction {
+    if (legs.length < 2) return 'VUELO';
+    if (index == 0) return 'IDA';
+    final first = legs.first;
+    if (leg.origin.code.isNotEmpty &&
+        leg.destination.code.isNotEmpty &&
+        leg.origin.code == first.destination.code &&
+        leg.destination.code == first.origin.code) {
+      return 'REGRESO';
+    }
+    return 'TRAMO ${index + 1}';
+  }
+
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Column(
-        children: [
-          Semantics(
-            label: 'Tramo ${index + 1}',
-            child: Text(
-              '${index + 1}'.padLeft(2, '0'),
-              style: const TextStyle(
-                color: _briefGold,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          if (index < totalLegs - 1)
-            Container(
-              width: 1,
-              height: 32,
-              margin: const EdgeInsets.only(top: 8),
-              color: const Color(0x33D6B477),
-            ),
-        ],
-      ),
-      const SizedBox(width: 14),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xFF142536),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0x16FFFFFF)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Text(
-              '${_value(leg.origin.code)} → ${_value(leg.destination.code)}',
-              style: const TextStyle(
-                color: Color(0xFFF5F7FA),
-                fontWeight: FontWeight.w700,
-                fontSize: 16,
+            Expanded(
+              child: Text(
+                _direction,
+                style: _eyebrowStyle.copyWith(color: _briefGold),
               ),
             ),
-            const SizedBox(height: 5),
             Text(
-              _dateTimeLabel(leg.departureAt),
-              style: const TextStyle(color: _briefMuted, fontSize: 12),
+              '${index + 1}'.padLeft(2, '0'),
+              style: const TextStyle(color: _briefMuted, fontSize: 11),
             ),
-            if (leg.origin.airportName.isNotEmpty ||
-                leg.destination.airportName.isNotEmpty)
-              Text(
-                _join([leg.origin.airportName, leg.destination.airportName]),
-                style: const TextStyle(color: _briefMuted, fontSize: 11),
-              ),
-            if (leg.presentationLocation.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              _LegDetail(
-                icon: Icons.place_outlined,
-                label: 'Presentación',
-                value: leg.presentationLocation,
-              ),
-            ],
-            if (leg.presentationAt != null ||
-                leg.presentationTime.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              _LegDetail(
-                icon: Icons.schedule,
-                label: 'Hora de presentación',
-                value:
-                    leg.presentationAt != null
-                        ? _dateTimeLabel(leg.presentationAt)
-                        : leg.presentationTime,
-              ),
-            ],
           ],
         ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _LegAirport(location: leg.origin)),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Icon(Icons.flight_rounded, color: _briefGold, size: 20),
+            ),
+            Expanded(
+              child: _LegAirport(location: leg.destination, alignRight: true),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.schedule_outlined, color: _briefGold, size: 17),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Salida · ${_dateTimeLabel(leg.departureAt)}',
+                style: const TextStyle(color: _briefMuted, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+        if (leg.presentationLocation.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _LegDetail(
+            icon: Icons.place_outlined,
+            label: 'Presentación',
+            value: leg.presentationLocation,
+          ),
+        ],
+        if (leg.presentationAt != null || leg.presentationTime.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _LegDetail(
+            icon: Icons.access_time_rounded,
+            label: 'Hora de presentación',
+            value:
+                leg.presentationAt != null
+                    ? _dateTimeLabel(leg.presentationAt)
+                    : leg.presentationTime,
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+class _LegAirport extends StatelessWidget {
+  const _LegAirport({required this.location, this.alignRight = false});
+  final FlightBriefLocation location;
+  final bool alignRight;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment:
+        alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    children: [
+      Text(
+        _value(location.code),
+        textAlign: alignRight ? TextAlign.right : TextAlign.left,
+        style: const TextStyle(
+          color: Color(0xFFF4F6F9),
+          fontSize: 21,
+          fontWeight: FontWeight.w700,
+        ),
       ),
+      if (location.city.isNotEmpty)
+        Text(
+          location.city,
+          textAlign: alignRight ? TextAlign.right : TextAlign.left,
+          style: const TextStyle(color: _briefMuted, fontSize: 12),
+        ),
     ],
   );
 }
@@ -1476,303 +1334,6 @@ class _DetailLine extends StatelessWidget {
   );
 }
 
-class _PreparationSection extends StatelessWidget {
-  const _PreparationSection({required this.brief});
-  final FlightBrief brief;
-  @override
-  Widget build(BuildContext context) {
-    final preparation = _PreparationState.fromBrief(brief);
-    final checklist = brief.checklist;
-    final rows = [
-      ('Pago confirmado', brief.payment.confirmed, false),
-      ('Aeronave identificada', brief.aircraft.model.isNotEmpty, false),
-      ('Operador asignado', brief.provider.assigned, false),
-      (
-        _crewIsConfirmed(brief)
-            ? 'Tripulación confirmada'
-            : 'Tripulación en confirmación',
-        _crewIsConfirmed(brief),
-        brief.crew.assigned,
-      ),
-      (preparation.label, preparation.isComplete, preparation.isActive),
-    ];
-    return _BriefSection(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('ESTADO DE PREPARACIÓN', style: _eyebrowStyle),
-          const SizedBox(height: 12),
-          Text(
-            preparation.label,
-            style: const TextStyle(
-              color: Color(0xFFF5F7FA),
-              fontWeight: FontWeight.w600,
-              fontSize: 16,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              for (var index = 0; index < rows.length; index++) ...[
-                Expanded(
-                  child: Semantics(
-                    label:
-                        '${rows[index].$1}: ${rows[index].$2
-                            ? 'completado'
-                            : rows[index].$3
-                            ? 'en proceso'
-                            : 'pendiente'}',
-                    child: Tooltip(
-                      message: rows[index].$1,
-                      child: Center(
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color:
-                                rows[index].$2
-                                    ? _briefGold
-                                    : Colors.transparent,
-                            border: Border.all(
-                              color:
-                                  rows[index].$2 || rows[index].$3
-                                      ? _briefGold
-                                      : _briefMuted,
-                            ),
-                          ),
-                          child: Icon(
-                            rows[index].$2
-                                ? Icons.check
-                                : rows[index].$3
-                                ? Icons.more_horiz
-                                : Icons.circle_outlined,
-                            size: 16,
-                            color:
-                                rows[index].$2
-                                    ? const Color(0xFF071321)
-                                    : _briefGold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (index < rows.length - 1)
-                  const Expanded(
-                    child: Divider(height: 1, color: Color(0x33FFFFFF)),
-                  ),
-              ],
-            ],
-          ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: EdgeInsets.zero,
-            iconColor: _briefGold,
-            collapsedIconColor: _briefGold,
-            shape: const Border(),
-            collapsedShape: const Border(),
-            title: const Text(
-              'Ver hitos de preparación',
-              style: TextStyle(color: _briefMuted, fontSize: 12),
-            ),
-            children: [
-              for (final row in rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        row.$2
-                            ? Icons.check_circle_outline
-                            : row.$3
-                            ? Icons.pending_outlined
-                            : Icons.radio_button_unchecked,
-                        color: row.$2 || row.$3 ? _briefGold : _briefMuted,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${row.$1} · ${row.$2
-                              ? 'Completado'
-                              : row.$3
-                              ? 'En proceso'
-                              : 'Pendiente'}',
-                          style: const TextStyle(
-                            color: _briefMuted,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-          if (checklist.total > 0 &&
-              checklist.percentage != null &&
-              !_isCancelled(brief)) ...[
-            const SizedBox(height: 16),
-            LinearProgressIndicator(
-              value: (checklist.percentage! / 100).clamp(0, 1),
-              minHeight: 3,
-              color: _briefGold,
-              backgroundColor: const Color(0xFF172D42),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${checklist.completed} de ${checklist.total} completadas',
-              style: const TextStyle(color: _briefMuted, fontSize: 12),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _CrewSection extends StatelessWidget {
-  const _CrewSection({required this.brief});
-  final FlightBrief brief;
-
-  @override
-  Widget build(BuildContext context) => _BriefSection(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('TRIPULACIÓN', style: _eyebrowStyle),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const CircleAvatar(
-              backgroundColor: Color(0xFF153A55),
-              child: Icon(Icons.person_outline_rounded, color: _briefGold),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Sobrecargo',
-                    style: TextStyle(color: _briefMuted, fontSize: 12),
-                  ),
-                  Text(
-                    _value(brief.crew.visibleName),
-                    style: const TextStyle(
-                      color: ClientThemeColors.text,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _crewIsConfirmed(brief)
-                        ? 'Confirmada'
-                        : 'Pendiente de confirmación',
-                    style: TextStyle(
-                      color:
-                          _crewIsConfirmed(brief)
-                              ? const Color(0xFF19805A)
-                              : ClientThemeColors.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
-class _NextStepPanel extends StatelessWidget {
-  const _NextStepPanel({required this.brief});
-  final FlightBrief brief;
-
-  @override
-  Widget build(BuildContext context) {
-    final phase = _FlightPhase.fromBrief(brief);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF13293A), Color(0xFF172C3D)],
-        ),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x33D9AE54)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: const Color(0x1FD9AE54),
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0x66D9AE54)),
-            ),
-            child: const Icon(
-              Icons.north_east_rounded,
-              color: Color(0xFFE3B957),
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'PRÓXIMO PASO',
-                  style: TextStyle(
-                    color: Color(0xFF9FB7C8),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _travelCopy(phase.nextTitle, brief.legs.length > 1),
-                  style: const TextStyle(
-                    color: Color(0xFFF5F8FA),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _travelCopy(phase.nextDescription, brief.legs.length > 1),
-                  style: const TextStyle(color: Color(0xFFB3C4D1), height: 1.4),
-                ),
-                if (!phase.isCancelled &&
-                    !phase.isFinalized &&
-                    !phase.isInFlight) ...[
-                  const SizedBox(height: 10),
-                  const Text(
-                    'No necesitas realizar ninguna acción por el momento.',
-                    style: TextStyle(
-                      color: _briefMuted,
-                      fontSize: 12,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ServicesSection extends StatelessWidget {
   const _ServicesSection({required this.brief});
   final FlightBrief brief;
@@ -1901,9 +1462,13 @@ class _BriefSection extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 20),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: Color(0x1FFFFFFF))),
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xFF142536),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0x14FFFFFF)),
     ),
     child: child,
   );
@@ -2138,7 +1703,7 @@ class _FlightPhase {
       );
     }
     return const _FlightPhase(
-      title: 'Información de tu vuelo',
+      title: 'Estado por confirmar',
       subtitle: 'El estado operativo está por confirmar.',
       nextTitle: 'Actualización de la operación',
       nextDescription:
@@ -2158,7 +1723,7 @@ const _eyebrowStyle = TextStyle(
 );
 
 const _briefMuted = Color(0xFFA5B4C4);
-const _briefGold = Color(0xFFD6B477);
+const _briefGold = Color(0xFFCBB078);
 
 String _travelCopy(String value, bool isMultiLeg) {
   if (!isMultiLeg) return value;
@@ -2175,16 +1740,6 @@ bool _isCancelled(FlightBrief brief) {
       '${brief.flight.status} ${brief.operation.status}'.toLowerCase();
   return _containsAny(status, const ['cancel', 'rejected', 'rechaz']);
 }
-
-bool _crewIsConfirmed(FlightBrief brief) =>
-    brief.crew.confirmed ||
-    _containsAny(brief.crew.status.toLowerCase(), const [
-      'confirmed',
-      'in_flight',
-      'en_vuelo',
-      'landed',
-      'aterriz',
-    ]);
 
 String _value(String value, {String fallback = 'Por confirmar'}) =>
     value.trim().isEmpty ? fallback : value.trim();
@@ -2233,28 +1788,4 @@ List<FlightBriefLeg> _displayLegs(FlightBrief brief) {
       presentationTime: '',
     ),
   ];
-}
-
-String _operationStatusLabel(FlightBrief brief) {
-  final status =
-      (brief.operation.status.isNotEmpty
-              ? brief.operation.status
-              : brief.flight.status)
-          .trim();
-  switch (status.toLowerCase()) {
-    case 'confirmed':
-    case 'confirmado':
-    case 'scheduled':
-    case 'programado':
-      return 'CONFIRMADO';
-    case 'pending':
-    case 'pendiente':
-      return 'PENDIENTE';
-    default:
-      return status.isEmpty
-          ? 'ESTADO POR CONFIRMAR'
-          : (clientWorkflowDefinitionById(status.toLowerCase())?.label ??
-                  status)
-              .toUpperCase();
-  }
 }

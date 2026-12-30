@@ -87,11 +87,14 @@ void main() {
     },
   );
   test(
-    'signature preserves canonical reservation ID over stale payload fields',
+    'signature uses the canonical Charter POST and reservation ID',
     () async {
+      var requestCount = 0;
       final client = ApiClient.forTesting(
         baseUrl: 'https://example.test',
         httpClient: MockClient((r) async {
+          requestCount++;
+          expect(r.method, 'POST');
           expect(r.url.path, '/cliente/reservas/900001/contrato/docusign');
           expect(jsonDecode(r.body)['reservation_id'], '900001');
           return http.Response(
@@ -106,6 +109,39 @@ void main() {
         flightRequestId: '41',
         contractPayload: {'reservation_id': '41'},
       );
+      expect(requestCount, 1);
+    },
+  );
+  test(
+    'signature preserves the original HTTP error without probing other methods',
+    () async {
+      var requestCount = 0;
+      final client = ApiClient.forTesting(
+        baseUrl: 'https://example.test',
+        httpClient: MockClient((r) async {
+          requestCount++;
+          expect(r.method, 'POST');
+          expect(r.url.path, '/cliente/reservas/111/contrato/docusign');
+          return http.Response(
+            '{"success":false,"message":"No se encontró la reservación."}',
+            404,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      try {
+        await client.sendClientContractForSignature(
+          reservationId: '111',
+          contractPayload: const {},
+        );
+        fail('Expected a 404 ApiException.');
+      } on ApiException catch (error) {
+        expect(error.statusCode, 404);
+        expect(error.message, 'No se encontró la información solicitada.');
+        expect(error.payload?['message'], 'No se encontró la reservación.');
+      }
+      expect(requestCount, 1);
     },
   );
 }

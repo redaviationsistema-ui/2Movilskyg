@@ -108,7 +108,7 @@ void main() {
             onSelectLink: () {},
             showTripsShortcut: true,
             onOpenTrips: () {},
-            ctaLabel: 'Ir a Tus vuelos',
+            ctaLabel: 'Ir a Mis vuelos chárter',
             onPrimaryAction: () {
               primaryTapped = true;
             },
@@ -119,7 +119,10 @@ void main() {
       );
 
       expect(find.text('Pago seguro'), findsOneWidget);
-      final tripsShortcut = find.text('Ir a Tus vuelos', skipOffstage: false);
+      final tripsShortcut = find.text(
+        'Ir a Mis vuelos chárter',
+        skipOffstage: false,
+      );
       await tester.scrollUntilVisible(tripsShortcut, 200);
 
       await tester.tap(tripsShortcut);

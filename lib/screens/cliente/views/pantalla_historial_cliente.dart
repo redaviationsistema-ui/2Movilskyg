@@ -7,7 +7,6 @@ class ClientHistoryScreen extends StatelessWidget {
     super.key,
     this.showBackButton = true,
     this.onOpenSearch,
-    this.onOpenEmptyLegBookings,
     this.onOpenContract,
     this.onOpenPayment,
     this.onCommercialAccessRequired,
@@ -15,7 +14,6 @@ class ClientHistoryScreen extends StatelessWidget {
 
   final bool showBackButton;
   final VoidCallback? onOpenSearch;
-  final VoidCallback? onOpenEmptyLegBookings;
   final ValueChanged<Map<String, dynamic>>? onOpenContract;
   final ValueChanged<Map<String, dynamic>>? onOpenPayment;
   final VoidCallback? onCommercialAccessRequired;
@@ -23,11 +21,10 @@ class ClientHistoryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClientFlightsList(
-      heading: 'Tus vuelos',
-      description: 'Consulta y gestiona tus reservaciones.',
+      heading: 'Mis vuelos chárter',
+      description: 'Consulta y gestiona tus vuelos chárter.',
       showBackButton: showBackButton,
       onOpenSearch: onOpenSearch,
-      onOpenEmptyLegBookings: onOpenEmptyLegBookings,
       onOpenContract: onOpenContract,
       onOpenPayment: onOpenPayment,
       onCommercialAccessRequired: onCommercialAccessRequired,
