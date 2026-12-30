@@ -54,5 +54,35 @@ void main() {
         expect(resolveClientWorkflowStage(request), 'provider_pending');
       },
     );
+
+    test('does not treat a client accepted quote as provider acceptance', () {
+      final request = <String, dynamic>{
+        'id': 'req_selected_quote',
+        'status': 'operador_asignado',
+        'workflow_status': 'operador_asignado',
+        'accepted_quote': {'status': 'accepted'},
+        'matched_options': [
+          {'status': 'sent_to_provider'},
+        ],
+      };
+
+      expect(resolveClientWorkflowStage(request), 'provider_pending');
+    });
+
+    test(
+      'moves to provider accepted only after an accepted match is persisted',
+      () {
+        final request = <String, dynamic>{
+          'id': 'req_provider_accepted',
+          'status': 'matched',
+          'workflow_status': 'aceptada',
+          'matched_options': [
+            {'status': 'accepted', 'accepted_at': '2026-12-30T15:00:00Z'},
+          ],
+        };
+
+        expect(resolveClientWorkflowStage(request), 'provider_accepted');
+      },
+    );
   });
 }

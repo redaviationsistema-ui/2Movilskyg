@@ -9,6 +9,9 @@ abstract interface class PushNotificationsClient {
   Future<bool> revokeAuthenticatedDevice();
   Future<void> clearLocalToken();
   Future<String> deviceUuid();
+  Future<void> showLocalDebugNotification();
+  Future<Map<String, dynamic>> validateDebugRemotePayload();
+  Future<Map<String, dynamic>> sendDebugRemoteTest();
 }
 
 class FirebasePushNotificationsClient implements PushNotificationsClient {
@@ -36,4 +39,16 @@ class FirebasePushNotificationsClient implements PushNotificationsClient {
   @override
   Future<String> deviceUuid() =>
       PushNotificationsService.deviceUuidForCurrentInstallation();
+
+  @override
+  Future<void> showLocalDebugNotification() =>
+      PushNotificationsService.showLocalDebugNotification();
+
+  @override
+  Future<Map<String, dynamic>> validateDebugRemotePayload() =>
+      PushNotificationsService.validateDebugRemotePayload();
+
+  @override
+  Future<Map<String, dynamic>> sendDebugRemoteTest() =>
+      PushNotificationsService.sendDebugRemoteTest();
 }

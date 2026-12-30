@@ -11,12 +11,12 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'iOS development opens login and recovery without push',
+    'iOS development opens login and recovery with Firebase push initialized',
     (tester) async {
       await app.main();
       await tester.pumpAndSettle();
 
-      expect(PushNotificationsService.isAvailable, isFalse);
+      expect(PushNotificationsService.isAvailable, isTrue);
       expect(PushNotificationsService.initializationError, isNull);
       expect(find.byType(LoginScreen), findsOneWidget);
 

@@ -378,6 +378,22 @@ class ApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> validateDebugPushPayload(String deviceUuid) {
+    return post(
+      '/cliente/debug/push/validate',
+      authenticated: true,
+      body: {'device_uuid': deviceUuid},
+    );
+  }
+
+  Future<Map<String, dynamic>> sendDebugRemotePush(String deviceUuid) {
+    return post(
+      '/cliente/debug/push/remote-test',
+      authenticated: true,
+      body: {'device_uuid': deviceUuid},
+    );
+  }
+
   Future<void> revokeDevice(String deviceUuid) async {
     await delete(
       '/auth/devices/${Uri.encodeComponent(deviceUuid)}',
@@ -642,12 +658,17 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> createFlightRequestPayload(
-    Map<String, dynamic> payload,
-  ) {
+    Map<String, dynamic> payload, {
+    String? idempotencyKey,
+  }) {
     return postFirstAvailable(
       const ['/client/flight-requests'],
       authenticated: true,
       body: payload,
+      headers:
+          idempotencyKey == null || idempotencyKey.trim().isEmpty
+              ? null
+              : {'Idempotency-Key': idempotencyKey.trim()},
     );
   }
 
@@ -909,12 +930,10 @@ class ApiClient {
       returnUrl.trim(),
     ].join('|');
 
-    return postFirstAvailable(
-      const [
-        '/cliente/stripe/checkout/create',
-        '/client/stripe/checkout/create',
-        '/stripe/checkout/create',
-      ],
+    // Checkout is a financial write. The canonical endpoint is stable and must
+    // not be retried through aliases after a 4xx/5xx financial response.
+    return post(
+      '/cliente/stripe/checkout/create',
       authenticated: true,
       body: body,
       headers: {

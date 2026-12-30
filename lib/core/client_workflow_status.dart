@@ -462,6 +462,33 @@ String resolveClientWorkflowStage(Map<String, dynamic> request) {
       'sent_to_provider',
     ]),
   );
+  // Historical requests used `operador_asignado` for routing a selected
+  // aircraft before the provider answered. A pending/sent match is the
+  // authoritative signal that the provider decision is still outstanding;
+  // an accepted client quote does not change that decision state.
+  if (hasPendingMatch &&
+      !hasAcceptedMatch &&
+      const [
+        'reserved',
+        'provider_pending',
+        'provider_accepted',
+      ].contains(explicitRequestWorkflowId) &&
+      !_isOneOf(normalizedContractStatus, const [
+        'generated',
+        'en firma',
+        'firma pendiente',
+        'signed',
+        'completed',
+      ]) &&
+      !_isOneOf(normalizedPaymentStatus, const [
+        'paid',
+        'pagado',
+        'pagada',
+        'payment confirmed',
+        'payment_confirmed',
+      ])) {
+    return 'provider_pending';
+  }
   final hasPendingProviderDecision = _hasPendingProviderDecisionSignal(
     request,
     nestedReservation: nestedReservation,

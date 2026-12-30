@@ -197,9 +197,9 @@ class ClientBookingConfirmationScreen extends StatelessWidget {
       case 'reserved':
         return 'Solicitud enviada correctamente';
       case 'provider_pending':
-        return 'Proveedor notificado correctamente';
+        return 'Notificado correctamente';
       case 'provider_accepted':
-        return 'Proveedor confirmó disponibilidad';
+        return 'Confirmación de disponibilidad';
       case 'flight_confirmed':
       case 'tracking_live':
         return 'Operación confirmada';

@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart'
@@ -26,7 +25,6 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 class PushNotificationsService {
   PushNotificationsService._();
 
-  static const _platform = MethodChannel('redsky/platform');
   static FirebaseMessaging get _messaging => FirebaseMessaging.instance;
   static final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
@@ -40,6 +38,8 @@ class PushNotificationsService {
 
   static bool _initialized = false;
   static bool _firebaseReady = false;
+  static Future<void>? _deviceSyncInFlight;
+  static bool _deviceSyncQueued = false;
   static Object? _initializationError;
   static StackTrace? _initializationStackTrace;
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
@@ -72,20 +72,25 @@ class PushNotificationsService {
     _initialized = true;
 
     try {
-      if (Platform.isIOS &&
-          AppEnvironment.current.name == AppEnvironmentName.development &&
-          await _platform.invokeMethod<bool>('isSimulator') == true) {
-        _diagnostic('Push desactivado en el simulador iOS de DEVELOPMENT.');
-        return;
-      }
-
+      _debugPushTrace('firebase_initialization_started', {
+        'platform': _platformName,
+        'environment': AppEnvironment.current.name.name,
+      });
       await Firebase.initializeApp();
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
       _firebaseReady = true;
+      _debugPushTrace('firebase_initialized', {
+        'project_id': Firebase.app().options.projectId,
+        'platform': _platformName,
+      });
+      if (kDebugMode) unawaited(_traceLocalTokenAvailability());
     } catch (error, stackTrace) {
       _firebaseReady = false;
       _initializationError = error;
       _initializationStackTrace = stackTrace;
+      _debugPushTrace('firebase_initialization_failed', {
+        'exception': error.runtimeType.toString(),
+      });
       _diagnostic(
         'Firebase/FCM no disponible en ${AppEnvironment.current.label}. '
         'La app continuara sin notificaciones. Verifica google-services.json, '
@@ -148,8 +153,16 @@ class PushNotificationsService {
 
   static Future<bool> requestPermissionContextually() async {
     try {
-      if (!_firebaseReady) return false;
+      if (!_firebaseReady) {
+        _debugPushTrace('permission_request_skipped', {
+          'reason': 'firebase_not_ready',
+        });
+        return false;
+      }
       final current = await _messaging.getNotificationSettings();
+      _debugPushTrace('permission_before_request', {
+        'status': current.authorizationStatus.name,
+      });
       final alreadyRequested =
           await _secureStorage.read(key: _permissionRequestMadeKey) == 'true';
       final alreadyAllowed =
@@ -178,6 +191,9 @@ class PushNotificationsService {
         sound: true,
       );
       await _secureStorage.write(key: _permissionRequestMadeKey, value: 'true');
+      _debugPushTrace('permission_result', {
+        'status': settings.authorizationStatus.name,
+      });
       _diagnostic('Permiso push: ${settings.authorizationStatus}');
       final allowed =
           settings.authorizationStatus == AuthorizationStatus.authorized ||
@@ -220,6 +236,10 @@ class PushNotificationsService {
 
   static void _bindMessageStreams() {
     FirebaseMessaging.onMessage.listen((message) async {
+      _debugPushTrace(
+        'message_received_foreground',
+        _safeMessageContext(message),
+      );
       _receivedMessages.add(Map<String, dynamic>.unmodifiable(message.data));
       await _showForegroundNotification(message);
     });
@@ -237,6 +257,7 @@ class PushNotificationsService {
   }
 
   static void _emitOpenedMessage(RemoteMessage message) {
+    _debugPushTrace('message_opened', _safeMessageContext(message));
     final data = Map<String, dynamic>.unmodifiable(message.data);
     _receivedMessages.add(data);
     _pendingOpenedMessages.add(data);
@@ -258,29 +279,65 @@ class PushNotificationsService {
     }
   }
 
-  static Future<void> syncAuthenticatedDevice() async {
-    if (!_firebaseReady || !ApiClient.instance.hasToken) return;
+  static Future<void> syncAuthenticatedDevice() {
+    final runningSync = _deviceSyncInFlight;
+    if (runningSync != null) {
+      _deviceSyncQueued = true;
+      _debugPushTrace('device_sync_coalesced', const {});
+      return runningSync;
+    }
+
+    final sync = _drainQueuedDeviceSyncs().whenComplete(
+      () => _deviceSyncInFlight = null,
+    );
+    _deviceSyncInFlight = sync;
+    return sync;
+  }
+
+  static Future<void> _drainQueuedDeviceSyncs() async {
+    var passes = 0;
+    do {
+      _deviceSyncQueued = false;
+      await _syncAuthenticatedDevice();
+      passes++;
+    } while (_deviceSyncQueued && passes < 2);
+
+    if (_deviceSyncQueued) {
+      _debugPushTrace('device_sync_queue_capped', {'max_passes': passes});
+      _deviceSyncQueued = false;
+    }
+  }
+
+  static Future<void> _syncAuthenticatedDevice() async {
+    if (!_firebaseReady || !ApiClient.instance.hasToken) {
+      _debugPushTrace('device_sync_skipped', {
+        'firebase_ready': _firebaseReady,
+        'authenticated': ApiClient.instance.hasToken,
+      });
+      return;
+    }
     try {
       final permission = await _messaging.getNotificationSettings();
+      _debugPushTrace('permission_checked', {
+        'status': permission.authorizationStatus.name,
+      });
       if (permission.authorizationStatus != AuthorizationStatus.authorized &&
           permission.authorizationStatus != AuthorizationStatus.provisional) {
+        _debugPushTrace('device_sync_skipped', {
+          'reason': 'permission_not_granted',
+          'status': permission.authorizationStatus.name,
+        });
         _diagnostic(
           'Dispositivo sin permiso push autorizado; no se registra token.',
         );
         return;
       }
       if (Platform.isIOS) {
-        String? apnsToken;
-        for (var attempt = 0; attempt < 4; attempt++) {
-          apnsToken = await _messaging.getAPNSToken();
-          if (apnsToken?.trim().isNotEmpty == true) break;
-          if (attempt < 3) {
-            await Future<void>.delayed(
-              Duration(milliseconds: 250 * (attempt + 1)),
-            );
-          }
-        }
-        if (apnsToken == null || apnsToken.trim().isEmpty) {
+        final apnsToken = await _getApnsTokenWithRetries();
+        if (apnsToken == null) {
+          _debugPushTrace('device_registration_skipped', {
+            'reason': 'apns_token_unavailable',
+          });
           _diagnostic(
             'No se registró el dispositivo iOS: apns_token_unavailable.',
           );
@@ -288,20 +345,67 @@ class PushNotificationsService {
         }
       }
       final uuid = await _deviceUuid();
+      _debugPushTrace('installation_identified', {'device_uuid': uuid});
       final token = await _messaging.getToken();
       if (token == null || token.trim().isEmpty) {
+        _debugPushTrace('fcm_token_unavailable', {'available': false});
         _diagnostic('FCM no devolvio token para registrar el dispositivo.');
         return;
       }
+      _debugPushTrace('fcm_token_available', {'available': true});
       await ApiClient.instance.registerDevice(
         deviceUuid: uuid,
         platform: Platform.isIOS ? 'ios' : 'android',
         pushToken: token,
         appVersion: const String.fromEnvironment('APP_VERSION'),
       );
+      _debugPushTrace('device_registration_succeeded', {
+        'device_uuid': uuid,
+        'platform': _platformName,
+      });
     } catch (error, stackTrace) {
+      _debugPushTrace('device_sync_failed', {
+        'exception': error.runtimeType.toString(),
+        if (error is ApiException) 'http_status': error.statusCode,
+        if (error is FirebaseException) 'firebase_code': error.code,
+      });
       _diagnostic('No se pudo sincronizar el dispositivo.', error, stackTrace);
     }
+  }
+
+  static Future<String?> _getApnsTokenWithRetries() async {
+    for (var attempt = 0; attempt <= apnsTokenRetryDelays.length; attempt++) {
+      try {
+        final token = await _messaging.getAPNSToken();
+        if (token?.trim().isNotEmpty == true) {
+          _debugPushTrace('apns_token_available', {
+            'available': true,
+            'attempt': attempt + 1,
+          });
+          return token;
+        }
+      } catch (error) {
+        _debugPushTrace('apns_token_check_failed', {
+          'attempt': attempt + 1,
+          'exception': error.runtimeType.toString(),
+          if (error is FirebaseException) 'firebase_code': error.code,
+        });
+      }
+
+      if (attempt < apnsTokenRetryDelays.length) {
+        final delay = apnsTokenRetryDelays[attempt];
+        _debugPushTrace('apns_token_retry_scheduled', {
+          'attempt': attempt + 1,
+          'delay_ms': delay.inMilliseconds,
+        });
+        await Future<void>.delayed(delay);
+      }
+    }
+
+    _debugPushTrace('apns_token_unavailable', {
+      'attempts': apnsTokenRetryDelays.length + 1,
+    });
+    return null;
   }
 
   static Future<bool> revokeAuthenticatedDevice() async {
@@ -330,6 +434,60 @@ class PushNotificationsService {
 
   static Future<String> deviceUuidForCurrentInstallation() => _deviceUuid();
 
+  static Future<void> _traceLocalTokenAvailability() async {
+    try {
+      final apnsToken = Platform.isIOS ? await _messaging.getAPNSToken() : null;
+      _debugPushTrace('apns_token_available', {
+        'available': !Platform.isIOS || apnsToken?.isNotEmpty == true,
+      });
+      if (Platform.isIOS && (apnsToken == null || apnsToken.isEmpty)) return;
+      final fcmToken = await _messaging.getToken();
+      _debugPushTrace('fcm_token_available', {
+        'available': fcmToken?.isNotEmpty == true,
+      });
+    } catch (error) {
+      _debugPushTrace('local_token_check_failed', {
+        'exception': error.runtimeType.toString(),
+        if (error is FirebaseException) 'firebase_code': error.code,
+      });
+    }
+  }
+
+  static Future<void> showLocalDebugNotification() async {
+    if (!kDebugMode) throw UnsupportedError('push_debug_only');
+    await _initializeLocalNotifications();
+    const androidDetails = AndroidNotificationDetails(
+      'redsky_general_notifications',
+      'Red Sky Notifications',
+      channelDescription: 'Alertas generales y operativas de Red Sky.',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const iosDetails = DarwinNotificationDetails(sound: 'default');
+    await _localNotifications.show(
+      908172,
+      'Red Sky: simulación local',
+      'Esta notificación se generó en el dispositivo; no pasó por FCM.',
+      const NotificationDetails(android: androidDetails, iOS: iosDetails),
+      payload: jsonEncode({
+        'domain': 'diagnostic',
+        'event': 'push.debug_local',
+      }),
+    );
+  }
+
+  static Future<Map<String, dynamic>> validateDebugRemotePayload() async {
+    if (!kDebugMode) throw UnsupportedError('push_debug_only');
+    await syncAuthenticatedDevice();
+    return ApiClient.instance.validateDebugPushPayload(await _deviceUuid());
+  }
+
+  static Future<Map<String, dynamic>> sendDebugRemoteTest() async {
+    if (!kDebugMode) throw UnsupportedError('push_debug_only');
+    await syncAuthenticatedDevice();
+    return ApiClient.instance.sendDebugRemotePush(await _deviceUuid());
+  }
+
   static Future<String> _deviceUuid() async {
     final existing = await _secureStorage.read(key: _deviceUuidKey);
     if (existing != null && existing.isNotEmpty) return existing;
@@ -355,18 +513,24 @@ class PushNotificationsService {
       return;
     }
 
-    if (error is FirebaseException) {
-      debugPrint(
-        '[PUSH] $message ${error.runtimeType}'
-        ' code=${error.code}'
-        ' message=${error.message ?? ''}',
-      );
-    } else {
-      debugPrint('[PUSH] $message ${error.runtimeType}: $error');
-    }
-    if (stackTrace != null) {
-      debugPrint('[PUSH] stackTrace=$stackTrace');
-    }
+    final code = error is FirebaseException ? ' code=${error.code}' : '';
+    debugPrint('[PUSH] $message ${error.runtimeType}$code');
+  }
+
+  static String get _platformName => Platform.isIOS ? 'ios' : 'android';
+
+  static Map<String, Object?> _safeMessageContext(RemoteMessage message) => {
+    'domain': message.data['domain']?.toString(),
+    'event': message.data['event']?.toString(),
+    'has_event_uuid': message.data['event_uuid']?.toString().isNotEmpty == true,
+    'has_flight_request_id':
+        message.data['flight_request_id']?.toString().isNotEmpty == true,
+    'has_notification': message.notification != null,
+  };
+
+  static void _debugPushTrace(String event, Map<String, Object?> context) {
+    if (!kDebugMode) return;
+    debugPrint('[PUSH_DEBUG] ${jsonEncode({'event': event, ...context})}');
   }
 
   static Future<void> _showForegroundNotification(RemoteMessage message) async {

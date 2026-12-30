@@ -98,7 +98,7 @@ void main() {
       onConfirm: () {},
       showBackButton: false,
     )));
-    await capture('phase-g-charter-contract', find.text('Contrato'));
+    await capture('phase-g-charter-contract', find.text('Contrato de vuelo'));
 
     await tester.pumpWidget(shell(ClientPaymentScreen(
       request: request,

@@ -139,9 +139,11 @@ void main() {
     test(
       'failed flight request creation preserves the draft for retry',
       () async {
+        final idempotencyKeys = <String?>[];
         final provider = ReservationProvider(
           apiClient: _api((request) async {
             expect(request.url.path, '/api/v1/client/flight-requests');
+            idempotencyKeys.add(request.headers['idempotency-key']);
             return _json(422, {'message': 'La fecha ya no es valida.'});
           }),
         );
@@ -161,6 +163,18 @@ void main() {
         expect(provider.routes.single.fromAirport?.icao, 'MMTO');
         expect(provider.routes.single.toAirport?.icao, 'MMVA');
         expect(provider.routes.single.startDate, DateTime.utc(2027, 1, 2, 10));
+
+        await expectLater(
+          provider.createFlightRequestForMatch({
+            'id': 'match-1',
+            'match_id': 'match-1',
+            'aircraft_id': 'aircraft-1',
+          }),
+          throwsA(isA<ApiException>()),
+        );
+        expect(idempotencyKeys, hasLength(2));
+        expect(idempotencyKeys.first, isNotEmpty);
+        expect(idempotencyKeys[1], idempotencyKeys.first);
       },
     );
   });

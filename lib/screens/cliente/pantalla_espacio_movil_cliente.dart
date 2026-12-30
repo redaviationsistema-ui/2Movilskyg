@@ -211,6 +211,11 @@ class _ClientMobileWorkspaceScreenState
               _tripsStage = _TripsStage.list;
             });
           },
+          onContinueToPayment: () {
+            setState(() {
+              _tripsStage = _TripsStage.payment;
+            });
+          },
           onConfirm: () async {
             final reservationProvider = context.read<ReservationProvider>();
             await reservationProvider.loadClientWorkspaceData(force: true);

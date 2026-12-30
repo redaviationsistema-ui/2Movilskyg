@@ -16,6 +16,7 @@ import 'package:signature/signature.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/acceso_comercial_cliente.dart';
+import '../../../core/client_workflow_status.dart';
 import '../../../core/cliente_api.dart';
 import '../../../providers/proveedor_autenticacion.dart';
 import '../../../providers/proveedor_reservaciones.dart';
@@ -39,6 +40,7 @@ class ClientContractScreen extends StatefulWidget {
     required this.onConfirm,
     this.onAircraftUnavailable,
     this.onOpenTrips,
+    this.onContinueToPayment,
     this.showBackButton = true,
   });
 
@@ -46,6 +48,7 @@ class ClientContractScreen extends StatefulWidget {
   final VoidCallback onConfirm;
   final VoidCallback? onAircraftUnavailable;
   final VoidCallback? onOpenTrips;
+  final VoidCallback? onContinueToPayment;
   final bool showBackButton;
 
   @override
@@ -63,6 +66,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
   bool _accepted = false;
   final bool _submitting = false;
   bool _externalSigning = false;
+  bool _contractStatusLoading = true;
   bool _downloading = false;
   bool _waitingForExternalSignatureReturn = false;
   String _submitMessage = '';
@@ -72,6 +76,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
   int _contractRequestEpoch = 0;
   Completer<void>? _contractRequestAbort;
   int? _expandedContractSection;
+  bool _showFullItinerary = false;
   bool _showAvailabilityAlternatives = false;
 
   @override
@@ -545,17 +550,48 @@ class _ClientContractScreenState extends State<ClientContractScreen>
       fallbackCustomerName: auth.user?.companyName,
       fallbackRepresentativeName: auth.user?.name,
     );
-    final isSigned = _verifiedContractStatus == 'completed';
+    final workflowStage = _resolvedWorkflowStage(request);
+    final actionStage =
+        _isPaymentProcessing(request) ? 'payment_processing' : workflowStage;
+    final contractSigned =
+        _verifiedContractStatus == 'completed' ||
+        const {
+          'contract_signed',
+          'payment_pending',
+          'payment_confirmed',
+          'flight_confirmed',
+          'tracking_live',
+          'completed',
+        }.contains(workflowStage);
+    final canSignContract =
+        const {
+          'provider_accepted',
+          'contract_pending',
+        }.contains(workflowStage) &&
+        !contractSigned;
+    final workflowLabel = resolveClientWorkflowLabel(
+      request,
+      fallback: 'Estado en actualización',
+    );
+    final contractStatusLabel =
+        _contractStatusLoading && _verifiedContractStatus.isEmpty
+            ? 'Consultando estado'
+            : contractSigned
+            ? 'Contrato firmado'
+            : _verifiedContractStatus.isNotEmpty
+            ? _humanizeContractStatus(_verifiedContractStatus)
+            : workflowLabel;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF07111D),
+      backgroundColor: const Color(0xFF0A1421),
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
             _PremiumContractHeader(
               showBackButton: widget.showBackButton,
-              isSigned: isSigned,
+              statusLabel: contractStatusLabel,
+              isLoading: _contractStatusLoading,
               onBack: () => Navigator.pop(context),
             ),
             Expanded(
@@ -564,14 +600,19 @@ class _ClientContractScreenState extends State<ClientContractScreen>
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
                 children: [
                   _PremiumContractHero(
-                    model: contractModel,
-                    isSigned: isSigned,
+                    request: request,
+                    statusLabel: contractStatusLabel,
+                    showFullItinerary: _showFullItinerary,
+                    onToggleItinerary:
+                        () => setState(
+                          () => _showFullItinerary = !_showFullItinerary,
+                        ),
                   ),
-                  const SizedBox(height: 20),
-                  _PremiumCostSummary(model: contractModel),
-                  const SizedBox(height: 20),
-                  const _PremiumContractTimeline(),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 14),
+                  _PremiumCostSummary(request: request),
+                  const SizedBox(height: 14),
+                  _PremiumContractTimeline(stage: workflowStage),
+                  const SizedBox(height: 18),
                   const _PremiumSectionHeading(title: 'Revisa lo esencial'),
                   const SizedBox(height: 12),
                   _PremiumContractAccordions(
@@ -584,35 +625,26 @@ class _ClientContractScreenState extends State<ClientContractScreen>
                       });
                     },
                   ),
-                  const SizedBox(height: 20),
-                  _PremiumFullContractCard(
-                    isLoading: _downloading,
-                    onOpen:
-                        _downloading || _submitting
-                            ? null
-                            : _downloadContractPdf,
-                  ),
-                  const SizedBox(height: 16),
-                  _PremiumDocuSignCard(
-                    isLoading: _externalSigning,
-                    isWaitingForReturn: _waitingForExternalSignatureReturn,
-                  ),
-                  const SizedBox(height: 8),
-                  _ContractVerificationStatus(
-                    status: _verifiedContractStatus,
-                    signedPdfAvailable: _signedPdfAvailable,
-                    loading: _externalSigning,
-                    onRefresh: _externalSigning ? null : _refreshContractStatus,
-                  ),
-                  const SizedBox(height: 14),
-                  _PremiumAcceptanceRow(
-                    value: _accepted,
-                    onChanged: (value) {
-                      setState(() {
-                        _accepted = value;
-                      });
-                    },
-                  ),
+                  if (canSignContract) ...[
+                    _ContractVerificationStatus(
+                      status: _verifiedContractStatus,
+                      signedPdfAvailable: _signedPdfAvailable,
+                      loading: _externalSigning || _contractStatusLoading,
+                      onRefresh:
+                          _externalSigning || _contractStatusLoading
+                              ? null
+                              : _refreshContractStatus,
+                    ),
+                    const SizedBox(height: 14),
+                    _PremiumAcceptanceRow(
+                      value: _accepted,
+                      onChanged: (value) {
+                        setState(() {
+                          _accepted = value;
+                        });
+                      },
+                    ),
+                  ],
                   if (_submitMessage.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     _PremiumContractMessage(message: _submitMessage),
@@ -634,19 +666,70 @@ class _ClientContractScreenState extends State<ClientContractScreen>
             ),
             _PremiumContractFooter(
               accepted: _accepted,
+              contractSigned: contractSigned,
+              canSignContract: canSignContract,
+              workflowStage: actionStage,
               isSigning: _externalSigning || _submitting,
               isDownloading: _downloading,
               onDownload:
                   _downloading || _submitting ? null : _downloadContractPdf,
-              onSign:
-                  _accepted && !_externalSigning && !_submitting
-                      ? _openExternalSignature
-                      : null,
+              onPrimary: _primaryContractAction(
+                workflowStage: actionStage,
+                contractSigned: contractSigned,
+                canSignContract: canSignContract,
+              ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  String _resolvedWorkflowStage(Map<String, dynamic> request) {
+    final status = _verifiedContractStatus.trim().toLowerCase();
+    final normalized = <String, dynamic>{
+      ...request,
+      if (status.isNotEmpty) 'contract_status': status,
+    };
+    return resolveClientWorkflowStage(normalized);
+  }
+
+  String _humanizeContractStatus(String status) {
+    final words = status.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+    if (words.isEmpty) return 'Estado en actualización';
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
+  bool _isPaymentProcessing(Map<String, dynamic> request) {
+    final paymentStatus = _requestValue(request, const [
+      'payment_status',
+      'checkout_status',
+      'status',
+    ]).toLowerCase().replaceAll(' ', '_');
+    return const {
+      'processing',
+      'in_process',
+      'requires_action',
+      'requires_confirmation',
+      'payment_processing',
+    }.contains(paymentStatus);
+  }
+
+  VoidCallback? _primaryContractAction({
+    required String workflowStage,
+    required bool contractSigned,
+    required bool canSignContract,
+  }) {
+    if (_externalSigning || _submitting) return null;
+    if (contractSigned) {
+      if (workflowStage == 'payment_processing') return widget.onConfirm;
+      if (workflowStage == 'payment_pending' &&
+          widget.onContinueToPayment != null) {
+        return widget.onContinueToPayment;
+      }
+      return widget.onOpenTrips ?? widget.onConfirm;
+    }
+    return canSignContract && _accepted ? _openExternalSignature : null;
   }
 
   bool _contractAlreadySigned(Map<String, dynamic> request) {
@@ -660,11 +743,12 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     if (reservationId.isEmpty &&
         flightRequestId.isEmpty &&
         contractId.isEmpty) {
+      if (mounted) setState(() => _contractStatusLoading = false);
       return;
     }
     final epoch = ++_contractRequestEpoch;
     final aborter = _beginContractRequest();
-    if (mounted) setState(() => _externalSigning = true);
+    if (mounted) setState(() => _contractStatusLoading = true);
     try {
       final payload =
           contractId.isNotEmpty
@@ -710,14 +794,10 @@ class _ClientContractScreenState extends State<ClientContractScreen>
                 false);
       });
     } catch (_) {
-      if (!mounted || epoch != _contractRequestEpoch) return;
-      setState(() {
-        _verifiedContractStatus = '';
-        _signedPdfAvailable = null;
-      });
+      // Keep the last known server values visible when a refresh fails.
     } finally {
       if (mounted && epoch == _contractRequestEpoch) {
-        setState(() => _externalSigning = false);
+        setState(() => _contractStatusLoading = false);
       }
       if (identical(_contractRequestAbort, aborter)) {
         _contractRequestAbort = null;
@@ -1247,93 +1327,100 @@ class _ClientContractScreenState extends State<ClientContractScreen>
 class _PremiumContractHeader extends StatelessWidget {
   const _PremiumContractHeader({
     required this.showBackButton,
-    required this.isSigned,
+    required this.statusLabel,
+    required this.isLoading,
     required this.onBack,
   });
 
   final bool showBackButton;
-  final bool isSigned;
+  final String statusLabel;
+  final bool isLoading;
   final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
       child: Row(
         children: [
           if (showBackButton) ...[
-            InkWell(
-              onTap: onBack,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF111C2C),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: .09),
-                  ),
-                ),
-                child: const Icon(
-                  Icons.arrow_back_rounded,
-                  color: Colors.white,
-                  size: 21,
+            IconButton(
+              tooltip: 'Regresar',
+              onPressed: onBack,
+              icon: const Icon(Icons.arrow_back_rounded),
+              color: const Color(0xFFF5F5F2),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                backgroundColor: const Color(0xFF111D2B),
+                side: const BorderSide(color: Color(0xFF293848)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
           ],
           const Expanded(
-            child: Text(
-              'Contrato',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 26,
-                height: 1,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -.6,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'SKY GROUP  ·  CHÁRTER',
+                  style: TextStyle(
+                    color: Color(0xFFDCB978),
+                    fontSize: 10,
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'Contrato de vuelo',
+                  style: TextStyle(
+                    color: Color(0xFFF5F5F2),
+                    fontSize: 19,
+                    height: 1.1,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.3,
+                  ),
+                ),
+              ],
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            constraints: const BoxConstraints(maxWidth: 148),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
             decoration: BoxDecoration(
-              color: (isSigned
-                      ? const Color(0xFF31D158)
-                      : const Color(0xFFD7B05C))
-                  .withValues(alpha: .1),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: (isSigned
-                        ? const Color(0xFF31D158)
-                        : const Color(0xFFD7B05C))
-                    .withValues(alpha: .38),
-              ),
+              color: const Color(0xFF172637),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFF293848)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  isSigned
-                      ? Icons.check_circle_rounded
-                      : Icons.schedule_rounded,
-                  color:
-                      isSigned
-                          ? const Color(0xFF31D158)
-                          : const Color(0xFFD7B05C),
-                  size: 14,
-                ),
+                if (isLoading)
+                  const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      color: Color(0xFFDCB978),
+                    ),
+                  )
+                else
+                  const Icon(Icons.circle, color: Color(0xFFDCB978), size: 8),
                 const SizedBox(width: 6),
-                Text(
-                  isSigned ? 'Firmado' : 'Pendiente de firma',
-                  style: TextStyle(
-                    color:
-                        isSigned
-                            ? const Color(0xFF31D158)
-                            : const Color(0xFFD7B05C),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
+                Flexible(
+                  child: Text(
+                    statusLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFF5F5F2),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -1345,182 +1432,1011 @@ class _PremiumContractHeader extends StatelessWidget {
   }
 }
 
-class _PremiumContractHero extends StatelessWidget {
-  const _PremiumContractHero({required this.model, required this.isSigned});
+const List<IconData> _stepIcons = [
+  Icons.send_outlined,
+  Icons.flight_takeoff_outlined,
+  Icons.draw_outlined,
+  Icons.payments_outlined,
+  Icons.flight_rounded,
+];
 
-  final _ContractModel model;
-  final bool isSigned;
+(int?, int, int?) _contractProgress(String stage) {
+  switch (stage) {
+    case 'draft':
+    case 'quoted':
+    case 'package_selected':
+    case 'reserved':
+      return (0, -1, null);
+    case 'provider_pending':
+      return (1, 0, null);
+    case 'provider_accepted':
+    case 'contract_pending':
+      return (2, 1, null);
+    case 'contract_signed':
+    case 'payment_pending':
+      return (3, 2, null);
+    case 'payment_confirmed':
+      return (4, 3, null);
+    case 'flight_confirmed':
+    case 'tracking_live':
+    case 'completed':
+      return (null, 4, null);
+    case 'rejected':
+    case 'cancelled':
+      return (null, -1, 1);
+    default:
+      return (null, -1, null);
+  }
+}
+
+String _contractActionLabel(String stage, bool signed, bool accepted) {
+  if (!signed) {
+    if (stage == 'contract_pending' || stage == 'provider_accepted') {
+      return accepted ? 'Revisar y firmar contrato →' : 'Acepta los términos';
+    }
+    if (stage == 'provider_pending' || stage == 'reserved') {
+      return 'Esperando confirmación del proveedor';
+    }
+    return accepted ? 'Firma no disponible' : 'Acepta los términos';
+  }
+  if (stage == 'payment_pending') return 'Continuar al pago →';
+  if (stage == 'payment_confirmed') return 'Ver detalles de la reservación';
+  if (stage == 'flight_confirmed' ||
+      stage == 'tracking_live' ||
+      stage == 'completed') {
+    return 'Ver detalles de la reservación';
+  }
+  return 'Verificar estado del pago';
+}
+
+IconData _contractActionIcon(String stage) {
+  if (stage == 'payment_pending') return Icons.arrow_forward_rounded;
+  if (stage == 'payment_confirmed' ||
+      stage == 'flight_confirmed' ||
+      stage == 'tracking_live' ||
+      stage == 'completed') {
+    return Icons.flight_takeoff_rounded;
+  }
+  return Icons.refresh_rounded;
+}
+
+String _requestValue(Map<String, dynamic> request, List<String> keys) {
+  final sources = <Map<String, dynamic>>[
+    request,
+    if (request['reservation'] is Map)
+      Map<String, dynamic>.from(request['reservation'] as Map),
+  ];
+  for (final source in sources) {
+    for (final key in keys) {
+      final value = source[key];
+      if (value is Map) {
+        for (final nestedKey in const [
+          'name',
+          'city',
+          'code',
+          'icao',
+          'icao_code',
+          'value',
+        ]) {
+          final nestedValue = value[nestedKey]?.toString().trim() ?? '';
+          if (nestedValue.isNotEmpty && nestedValue.toLowerCase() != 'null') {
+            return nestedValue;
+          }
+        }
+      } else {
+        final text = value?.toString().trim() ?? '';
+        if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+      }
+    }
+  }
+  return '';
+}
+
+String _requestAirportCode(
+  Map<String, dynamic> request, {
+  required bool destination,
+}) {
+  final prefix = destination ? 'destination' : 'origin';
+  final direct = _requestValue(request, [
+    '${prefix}_airport_icao',
+    '${prefix}_airport_icao_code',
+    '${prefix}_icao',
+    '${prefix}_icao_code',
+    '${prefix}_airport_code',
+    '${prefix}_code',
+  ]);
+  if (direct.isNotEmpty) return direct;
+
+  final maps = <Map<String, dynamic>>[
+    request,
+    if (request['reservation'] is Map)
+      Map<String, dynamic>.from(request['reservation'] as Map),
+  ];
+  for (final source in maps) {
+    for (final key in ['${prefix}_airport', prefix]) {
+      final airport = source[key];
+      if (airport is! Map) continue;
+      final values = Map<String, dynamic>.from(airport);
+      for (final nestedKey in const [
+        'icao_code',
+        'icao',
+        'code',
+        'iata_code',
+        'iata',
+      ]) {
+        final value = values[nestedKey]?.toString().trim() ?? '';
+        if (value.isNotEmpty && value.toLowerCase() != 'null') return value;
+      }
+    }
+  }
+  return '';
+}
+
+String _commercialAmount(
+  Map<String, dynamic> request,
+  List<String> keys,
+  String currency,
+) {
+  final raw = _requestValue(request, keys);
+  if (raw.isEmpty || raw.toLowerCase().contains('por confirmar')) return '';
+  final numeric = _parseMoney(raw);
+  final hasDigits = RegExp(r'\d').hasMatch(raw);
+  if (!hasDigits) return raw;
+  final amount = NumberFormat.currency(
+    locale: 'en_US',
+    symbol: r'$',
+    decimalDigits: 2,
+  ).format(numeric);
+  final explicitCurrency =
+      RegExp(r'\b[A-Z]{3}\s*$').firstMatch(raw)?.group(0)?.trim();
+  final resolvedCurrency =
+      currency.isNotEmpty ? currency : (explicitCurrency ?? '');
+  return resolvedCurrency.isEmpty
+      ? amount
+      : '$amount ${resolvedCurrency.toUpperCase()}';
+}
+
+class _PremiumContractHero extends StatelessWidget {
+  const _PremiumContractHero({
+    required this.request,
+    required this.statusLabel,
+    required this.showFullItinerary,
+    required this.onToggleItinerary,
+  });
+
+  final Map<String, dynamic> request;
+  final String statusLabel;
+  final bool showFullItinerary;
+  final VoidCallback onToggleItinerary;
 
   @override
   Widget build(BuildContext context) {
-    final routeParts = model.routeLabel.split(RegExp(r'\s*(?:→|->)\s*'));
-    final origin = routeParts.isNotEmpty ? routeParts.first : model.routeLabel;
-    final destination =
-        routeParts.length > 1 ? routeParts.sublist(1).join(' → ') : '';
+    final itinerary = _CharterItinerary.fromRequest(request);
+    final passengerCount = _requestValue(request, const [
+      'passengers',
+      'passenger_count',
+      'pax',
+    ]);
+    final visibleSegments =
+        itinerary.segments.length > 3 && !showFullItinerary
+            ? itinerary.segments.take(2).toList()
+            : itinerary.segments;
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF14253B), Color(0xFF0D1928)],
+          colors: [Color(0xFF172637), Color(0xFF111D2B)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF293848)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'ITINERARIO',
+                  style: TextStyle(
+                    color: Color(0xFFA2AFBE),
+                    fontSize: 10,
+                    letterSpacing: 1.1,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _CompactStatusTag(label: statusLabel),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            itinerary.mode.label,
+            style: const TextStyle(
+              color: Color(0xFFDCB978),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (passengerCount.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Pasajeros · $passengerCount',
+              style: const TextStyle(color: Color(0xFFA2AFBE), fontSize: 11),
+            ),
+          ],
+          const SizedBox(height: 10),
+          for (var index = 0; index < visibleSegments.length; index++) ...[
+            if (index > 0) const SizedBox(height: 8),
+            _CharterSegmentCard(
+              segment: visibleSegments[index],
+              number: index + 1,
+              mode: itinerary.mode,
+              globalAircraft: itinerary.globalAircraft,
+            ),
+          ],
+          if (itinerary.segments.isEmpty)
+            const Text(
+              'Los datos del itinerario aún no están disponibles.',
+              style: TextStyle(color: Color(0xFFA2AFBE), fontSize: 12),
+            ),
+          if (itinerary.segments.length > 3) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: onToggleItinerary,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFDCB978),
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 40),
+                ),
+                icon: Icon(
+                  showFullItinerary
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                ),
+                label: Text(
+                  showFullItinerary
+                      ? 'Mostrar menos'
+                      : 'Ver itinerario completo',
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+enum _CharterTripMode { oneWay, roundTrip, multiLeg }
+
+extension on _CharterTripMode {
+  String get label => switch (this) {
+    _CharterTripMode.oneWay => 'Vuelo sencillo',
+    _CharterTripMode.roundTrip => 'Viaje redondo',
+    _CharterTripMode.multiLeg => 'Vuelo multidestino',
+  };
+}
+
+class _CharterItinerary {
+  const _CharterItinerary({
+    required this.mode,
+    required this.segments,
+    required this.globalAircraft,
+  });
+
+  final _CharterTripMode mode;
+  final List<_CharterFlightSegment> segments;
+  final String globalAircraft;
+
+  factory _CharterItinerary.fromRequest(Map<String, dynamic> request) {
+    final reservation = _mapValue(request['reservation']);
+    final sources = [request, reservation];
+    List<dynamic> rawSegments = const [];
+    for (final source in sources) {
+      for (final key in const [
+        'legs',
+        'itinerary_segments',
+        'flight_segments',
+        'segments',
+      ]) {
+        final value = source[key];
+        if (value is List && value.isNotEmpty) {
+          rawSegments = value;
+          break;
+        }
+      }
+      if (rawSegments.isNotEmpty) break;
+    }
+
+    final tripType = _itineraryValue(sources, const [
+      'trip_type',
+      'tripType',
+      'flight_type',
+      'journey_type',
+    ]).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final globalAircraft = _itineraryValue(sources, const [
+      'aircraft_name',
+      'aircraft_model',
+      'assigned_aircraft_model',
+      'aircraft_type',
+      'aircraft',
+    ]);
+    final segments = <_CharterFlightSegment>[];
+    if (rawSegments.isNotEmpty) {
+      for (final raw in rawSegments) {
+        if (raw is! Map) continue;
+        final record = Map<String, dynamic>.from(raw);
+        if (_isRepositioningSegment(record)) continue;
+        final segment = _CharterFlightSegment.fromRecord(record);
+        if (segment.hasRouteData &&
+            !segments.any(
+              (existing) => existing.identity == segment.identity,
+            )) {
+          segments.add(segment);
+        }
+      }
+    } else {
+      final rootSegment = _CharterFlightSegment.fromRecord(request);
+      if (rootSegment.hasRouteData) segments.add(rootSegment);
+      final requirements =
+          request['requirements'] ?? reservation['requirements'];
+      if (requirements is List) {
+        for (final raw in requirements) {
+          if (raw is! Map) continue;
+          final record = Map<String, dynamic>.from(raw);
+          if (_isRepositioningSegment(record)) continue;
+          final segment = _CharterFlightSegment.fromRecord(record);
+          if (segment.hasRouteData &&
+              !segments.any(
+                (existing) => existing.identity == segment.identity,
+              )) {
+            segments.add(segment);
+          }
+        }
+      }
+    }
+
+    final returnDateTime = _itineraryValue(sources, const [
+      'return_datetime',
+      'return_departure_datetime',
+      'return_at',
+    ]);
+    final returnDate = _itineraryValue(sources, const ['return_date']);
+    final returnTime = _itineraryValue(sources, const ['return_time']);
+    final hasReturnData =
+        returnDateTime.isNotEmpty ||
+        returnDate.isNotEmpty ||
+        returnTime.isNotEmpty;
+
+    var mode = switch (tripType) {
+      'roundtrip' || 'round' || 'return' => _CharterTripMode.roundTrip,
+      'multileg' || 'multicity' || 'multiway' => _CharterTripMode.multiLeg,
+      'oneway' || 'single' || 'singleleg' => _CharterTripMode.oneWay,
+      _ =>
+        segments.length > 2
+            ? _CharterTripMode.multiLeg
+            : segments.length == 2 && _areReverseSegments(segments)
+            ? _CharterTripMode.roundTrip
+            : segments.length > 1
+            ? _CharterTripMode.multiLeg
+            : hasReturnData
+            ? _CharterTripMode.roundTrip
+            : _CharterTripMode.oneWay,
+    };
+
+    if (mode == _CharterTripMode.roundTrip &&
+        segments.length == 1 &&
+        hasReturnData) {
+      final outbound = segments.single;
+      final returnSegment = outbound.reversed(
+        departure:
+            returnDateTime.isNotEmpty
+                ? returnDateTime
+                : '$returnDate $returnTime'.trim(),
+        aircraft: _itineraryValue(sources, const [
+          'return_aircraft_name',
+          'return_aircraft_model',
+        ]),
+      );
+      segments.add(returnSegment);
+    }
+    if (mode == _CharterTripMode.roundTrip && segments.length > 2) {
+      mode = _CharterTripMode.multiLeg;
+    }
+
+    return _CharterItinerary(
+      mode: mode,
+      segments: List.unmodifiable(segments),
+      globalAircraft: globalAircraft,
+    );
+  }
+}
+
+class _CharterFlightSegment {
+  const _CharterFlightSegment({
+    required this.originCode,
+    required this.originCity,
+    required this.destinationCode,
+    required this.destinationCity,
+    required this.departureDate,
+    required this.departureTime,
+    required this.arrivalDate,
+    required this.arrivalTime,
+    required this.duration,
+    required this.aircraft,
+  });
+
+  final String originCode;
+  final String originCity;
+  final String destinationCode;
+  final String destinationCity;
+  final String departureDate;
+  final String departureTime;
+  final String arrivalDate;
+  final String arrivalTime;
+  final String duration;
+  final String aircraft;
+
+  bool get hasRouteData =>
+      originCode.isNotEmpty ||
+      originCity.isNotEmpty ||
+      destinationCode.isNotEmpty ||
+      destinationCity.isNotEmpty ||
+      departureDate.isNotEmpty ||
+      departureTime.isNotEmpty;
+
+  String get identity =>
+      [
+        originCode,
+        originCity,
+        destinationCode,
+        destinationCity,
+        departureDate,
+        departureTime,
+      ].join('|').toLowerCase();
+
+  factory _CharterFlightSegment.fromRecord(Map<String, dynamic> record) {
+    final origin = _segmentAirport(record, 'origin');
+    final destination = _segmentAirport(record, 'destination');
+    final departure = _segmentDateTime(
+      record,
+      dateTimeKeys: const [
+        'departure_datetime',
+        'departure_at',
+        'start_datetime',
+      ],
+      dateKeys: const ['departure_date', 'date', 'start_date'],
+      timeKeys: const ['departure_time', 'time', 'start_time'],
+    );
+    final arrival = _segmentDateTime(
+      record,
+      dateTimeKeys: const [
+        'arrival_datetime',
+        'arrival_at',
+        'estimated_arrival_datetime',
+      ],
+      dateKeys: const ['arrival_date', 'estimated_arrival_date'],
+      timeKeys: const ['arrival_time', 'estimated_arrival_time'],
+    );
+    return _CharterFlightSegment(
+      originCode: origin.$1,
+      originCity: origin.$2,
+      destinationCode: destination.$1,
+      destinationCity: destination.$2,
+      departureDate: departure.$1,
+      departureTime: departure.$2,
+      arrivalDate: arrival.$1,
+      arrivalTime: arrival.$2,
+      duration: _firstRecordValue(record, const [
+        'estimated_duration_label',
+        'duration_label',
+        'estimated_duration',
+        'duration',
+        'estimated_duration_minutes',
+        'duration_minutes',
+      ]),
+      aircraft: _firstRecordValue(record, const [
+        'aircraft_name',
+        'aircraft_model',
+        'assigned_aircraft_model',
+        'aircraft_type',
+      ]),
+    );
+  }
+
+  _CharterFlightSegment reversed({
+    required String departure,
+    required String aircraft,
+  }) {
+    final time = _splitRawDateTime(departure);
+    return _CharterFlightSegment(
+      originCode: destinationCode,
+      originCity: destinationCity,
+      destinationCode: originCode,
+      destinationCity: originCity,
+      departureDate: time.$1,
+      departureTime: time.$2,
+      arrivalDate: '',
+      arrivalTime: '',
+      duration: '',
+      aircraft: aircraft,
+    );
+  }
+}
+
+bool _areReverseSegments(List<_CharterFlightSegment> segments) {
+  if (segments.length != 2) return false;
+  final outbound = segments[0];
+  final inbound = segments[1];
+  return outbound.originCode.isNotEmpty &&
+      outbound.destinationCode.isNotEmpty &&
+      outbound.originCode == inbound.destinationCode &&
+      outbound.destinationCode == inbound.originCode;
+}
+
+bool _isRepositioningSegment(Map<String, dynamic> record) {
+  for (final key in const [
+    'is_repositioning',
+    'repositioning',
+    'is_positioning',
+    'positioning_flight',
+    'is_ferry',
+  ]) {
+    if (record[key] == true || record[key] == 1 || record[key] == '1') {
+      return true;
+    }
+  }
+  final kind =
+      _firstRecordValue(record, const [
+        'segment_type',
+        'leg_type',
+        'flight_purpose',
+        'purpose',
+        'movement_type',
+      ]).toLowerCase();
+  return kind.contains('reposition') ||
+      kind.contains('positioning') ||
+      kind.contains('ferry') ||
+      kind.contains('reposicion');
+}
+
+Map<String, dynamic> _mapValue(dynamic value) =>
+    value is Map ? Map<String, dynamic>.from(value) : const {};
+
+String _itineraryValue(List<Map<String, dynamic>> sources, List<String> keys) {
+  for (final source in sources) {
+    final value = _firstRecordValue(source, keys);
+    if (value.isNotEmpty) return value;
+  }
+  return '';
+}
+
+String _firstRecordValue(Map<String, dynamic> record, List<String> keys) {
+  for (final key in keys) {
+    final value = record[key];
+    if (value is Map) {
+      final nested = _mapValue(value);
+      for (final nestedKey in const [
+        'model',
+        'name',
+        'icao_code',
+        'icao',
+        'code',
+        'value',
+      ]) {
+        final text = nested[nestedKey]?.toString().trim() ?? '';
+        if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+      }
+    } else {
+      final text = value?.toString().trim() ?? '';
+      if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+    }
+  }
+  return '';
+}
+
+(String, String) _segmentAirport(Map<String, dynamic> record, String prefix) {
+  final nested = _mapValue(record['${prefix}_airport'] ?? record[prefix]);
+  var code = _firstRecordValue(record, [
+    '${prefix}_icao',
+    '${prefix}_icao_code',
+    '${prefix}_airport_icao',
+    '${prefix}_airport_icao_code',
+    '${prefix}_airport_code',
+    '${prefix}_code',
+  ]);
+  code =
+      code.isNotEmpty
+          ? code
+          : _firstRecordValue(nested, const ['icao_code', 'icao', 'code']);
+  var city = _firstRecordValue(record, [
+    '${prefix}_city',
+    '${prefix}_airport_city',
+  ]);
+  city =
+      city.isNotEmpty
+          ? city
+          : _firstRecordValue(nested, const ['city', 'name', 'location']);
+  final rawAirport = record[prefix];
+  if (rawAirport is String && rawAirport.trim().isNotEmpty) {
+    final value = rawAirport.trim();
+    if (code.isEmpty && RegExp(r'^[A-Za-z0-9]{3,4}$').hasMatch(value)) {
+      code = value;
+    } else if (city.isEmpty) {
+      city = value;
+    }
+  }
+  return (code, city);
+}
+
+(String, String) _segmentDateTime(
+  Map<String, dynamic> record, {
+  required List<String> dateTimeKeys,
+  required List<String> dateKeys,
+  required List<String> timeKeys,
+}) {
+  final rawDateTime = _firstRecordValue(record, dateTimeKeys);
+  if (rawDateTime.isNotEmpty) return _splitRawDateTime(rawDateTime);
+  final rawDate = _firstRecordValue(record, dateKeys);
+  final rawTime = _firstRecordValue(record, timeKeys);
+  final formattedDate = _formatRawDate(rawDate);
+  return (formattedDate, rawTime);
+}
+
+(String, String) _splitRawDateTime(String value) {
+  final raw = value.trim();
+  if (raw.isEmpty) return ('', '');
+  final dateMatch = RegExp(r'^\d{4}-\d{2}-\d{2}').firstMatch(raw);
+  final date = dateMatch?.group(0) ?? raw.split(RegExp(r'[T ]')).first;
+  final timeMatch = RegExp(r'(?:T|\s)(\d{1,2}:\d{2})').firstMatch(raw);
+  return (_formatRawDate(date), timeMatch?.group(1) ?? '');
+}
+
+String _formatRawDate(String value) {
+  final raw = value.trim();
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
+  if (match == null) return raw;
+  final year = int.tryParse(match.group(1)!);
+  final month = int.tryParse(match.group(2)!);
+  final day = int.tryParse(match.group(3)!);
+  if (year == null || month == null || day == null) return raw;
+  return DateFormat('d MMM yyyy', 'es').format(DateTime(year, month, day));
+}
+
+class _CharterSegmentCard extends StatelessWidget {
+  const _CharterSegmentCard({
+    required this.segment,
+    required this.number,
+    required this.mode,
+    required this.globalAircraft,
+  });
+
+  final _CharterFlightSegment segment;
+  final int number;
+  final _CharterTripMode mode;
+  final String globalAircraft;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = switch (mode) {
+      _CharterTripMode.oneWay => 'Vuelo sencillo',
+      _CharterTripMode.roundTrip =>
+        number == 1 ? 'Vuelo de ida' : 'Vuelo de regreso',
+      _CharterTripMode.multiLeg => 'Tramo $number',
+    };
+    final facts = <(String, String)>[
+      if (segment.departureDate.isNotEmpty) ('Salida', segment.departureDate),
+      if (segment.departureTime.isNotEmpty)
+        ('Hora de salida', segment.departureTime),
+      if (segment.arrivalDate.isNotEmpty) ('Llegada', segment.arrivalDate),
+      if (segment.arrivalTime.isNotEmpty)
+        ('Hora de llegada', segment.arrivalTime),
+      if (segment.duration.isNotEmpty) ('Duración estimada', segment.duration),
+      if ((segment.aircraft.isNotEmpty ? segment.aircraft : globalAircraft)
+          .isNotEmpty)
+        (
+          'Aeronave',
+          segment.aircraft.isNotEmpty ? segment.aircraft : globalAircraft,
+        ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A1421).withValues(alpha: .72),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: const Color(0xFF293848)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            origin.toUpperCase(),
+            title,
             style: const TextStyle(
-              color: Colors.white,
-              fontSize: 27,
-              fontWeight: FontWeight.w800,
-              height: 1,
+              color: Color(0xFFF5F5F2),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          if (destination.isNotEmpty) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 7),
-              child: Icon(
-                Icons.south_rounded,
-                color: Color(0xFFD7B05C),
-                size: 24,
-              ),
-            ),
-            Text(
-              destination.toUpperCase(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 27,
-                fontWeight: FontWeight.w800,
-                height: 1,
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Container(height: 1, color: Colors.white.withValues(alpha: .08)),
-          const SizedBox(height: 17),
-          Wrap(
-            spacing: 18,
-            runSpacing: 14,
+          const SizedBox(height: 9),
+          Row(
             children: [
-              _PremiumHeroFact(
-                icon: Icons.calendar_today_outlined,
-                label: 'Fecha',
-                value: model.compactDepartureLabel,
+              Expanded(
+                child: _AirportBlock(
+                  code: segment.originCode.isEmpty ? '—' : segment.originCode,
+                  city: segment.originCity,
+                ),
               ),
-              _PremiumHeroFact(
-                icon: Icons.flight_rounded,
-                label: 'Aeronave',
-                value: model.aircraftLabel,
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Row(
+                  children: [
+                    Expanded(child: _DottedRouteLine()),
+                    SizedBox(width: 4),
+                    Icon(
+                      Icons.flight_rounded,
+                      color: Color(0xFFDCB978),
+                      size: 18,
+                    ),
+                    SizedBox(width: 4),
+                    Expanded(child: _DottedRouteLine()),
+                  ],
+                ),
               ),
-              _PremiumHeroFact(
-                icon: Icons.person_outline_rounded,
-                label: 'Pasajeros',
-                value: model.passengerLabel,
-              ),
-              _PremiumHeroFact(
-                icon:
-                    isSigned
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.pending_actions_rounded,
-                label: 'Estado',
-                value: isSigned ? 'Firmado' : 'Pendiente de firma',
+              const SizedBox(width: 8),
+              Expanded(
+                child: _AirportBlock(
+                  code:
+                      segment.destinationCode.isEmpty
+                          ? '—'
+                          : segment.destinationCode,
+                  city: segment.destinationCity,
+                  alignEnd: true,
+                ),
               ),
             ],
           ),
+          if (facts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - 8) / 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children:
+                      facts
+                          .map(
+                            (fact) => SizedBox(
+                              width: width,
+                              child: _CompactFact(
+                                label: fact.$1,
+                                value: fact.$2,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                );
+              },
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _PremiumHeroFact extends StatelessWidget {
-  const _PremiumHeroFact({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
+class _CompactStatusTag extends StatelessWidget {
+  const _CompactStatusTag({required this.label});
   final String label;
-  final String value;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 138,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: const Color(0xFFD7B05C), size: 17),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .5),
-                    fontSize: 10,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  value,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    height: 1.2,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(maxWidth: 150),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    decoration: BoxDecoration(
+      color: const Color(0xFF0A1421),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: const Color(0xFF293848)),
+    ),
+    child: Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Color(0xFFDCB978),
+        fontSize: 9,
+        fontWeight: FontWeight.w600,
       ),
-    );
-  }
+    ),
+  );
+}
+
+class _AirportBlock extends StatelessWidget {
+  const _AirportBlock({
+    required this.code,
+    required this.city,
+    this.alignEnd = false,
+  });
+  final String code;
+  final String city;
+  final bool alignEnd;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment:
+        alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    children: [
+      Text(
+        code,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Color(0xFFF5F5F2),
+          fontSize: 25,
+          height: 1.05,
+          fontWeight: FontWeight.w700,
+          letterSpacing: .4,
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        city.isEmpty ? '—' : city,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: Color(0xFFA2AFBE), fontSize: 11),
+      ),
+    ],
+  );
+}
+
+class _DottedRouteLine extends StatelessWidget {
+  const _DottedRouteLine();
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder:
+        (context, constraints) => SizedBox(
+          width: constraints.maxWidth,
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _RouteDot(),
+              _RouteDot(),
+              _RouteDot(),
+              _RouteDot(),
+              _RouteDot(),
+            ],
+          ),
+        ),
+  );
+}
+
+class _RouteDot extends StatelessWidget {
+  const _RouteDot();
+  @override
+  Widget build(BuildContext context) => const DecoratedBox(
+    decoration: BoxDecoration(color: Color(0xFF536274), shape: BoxShape.circle),
+    child: SizedBox(width: 3, height: 3),
+  );
+}
+
+class _CompactFact extends StatelessWidget {
+  const _CompactFact({required this.label, required this.value});
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(color: Color(0xFFA2AFBE), fontSize: 10),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        value,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Color(0xFFF5F5F2),
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ],
+  );
 }
 
 class _PremiumCostSummary extends StatelessWidget {
-  const _PremiumCostSummary({required this.model});
+  const _PremiumCostSummary({required this.request});
 
-  final _ContractModel model;
+  final Map<String, dynamic> request;
 
   @override
   Widget build(BuildContext context) {
+    final currency = _requestValue(request, const [
+      'currency',
+      'currency_code',
+    ]);
+    final total = _commercialAmount(request, const [
+      'formatted_final_price',
+      'final_price_display',
+      'final_price',
+      'total_amount',
+      'total',
+    ], currency);
+    final deposit = _commercialAmount(request, const [
+      'formatted_deposit_amount',
+      'deposit_amount',
+      'deposit',
+    ], currency);
+    final balance = _commercialAmount(request, const [
+      'formatted_balance',
+      'balance_amount',
+      'balance',
+    ], currency);
+
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xFF111C2C),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
+        color: const Color(0xFF111D2B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF293848)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Resumen comercial',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'RESUMEN COMERCIAL',
+                  style: TextStyle(
+                    color: Color(0xFFA2AFBE),
+                    fontSize: 10,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (currency.isNotEmpty)
+                Text(
+                  currency.toUpperCase(),
+                  style: const TextStyle(
+                    color: Color(0xFFA2AFBE),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Text(
+            total.isEmpty ? '—' : total,
+            style: const TextStyle(
+              color: Color(0xFFDCB978),
+              fontSize: 23,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.4,
             ),
           ),
-          const SizedBox(height: 17),
-          _PremiumAmountRow(
-            label: 'Costo total',
-            value: _ensureLeadingCurrencySymbol(model.finalPriceLabel),
-            emphasized: true,
-          ),
+          if (deposit.isNotEmpty || balance.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: Color(0xFF293848)),
+            const SizedBox(height: 9),
+            if (deposit.isNotEmpty)
+              _PremiumAmountRow(label: 'Anticipo', value: deposit),
+            if (balance.isNotEmpty) ...[
+              if (deposit.isNotEmpty) const SizedBox(height: 6),
+              _PremiumAmountRow(label: 'Saldo pendiente', value: balance),
+            ],
+          ],
         ],
       ),
     );
@@ -1534,15 +2450,10 @@ String _ensureLeadingCurrencySymbol(String value) {
 }
 
 class _PremiumAmountRow extends StatelessWidget {
-  const _PremiumAmountRow({
-    required this.label,
-    required this.value,
-    this.emphasized = false,
-  });
+  const _PremiumAmountRow({required this.label, required this.value});
 
   final String label;
   final String value;
-  final bool emphasized;
 
   @override
   Widget build(BuildContext context) {
@@ -1559,9 +2470,9 @@ class _PremiumAmountRow extends StatelessWidget {
         ),
         Text(
           value,
-          style: TextStyle(
-            color: emphasized ? const Color(0xFFD7B05C) : Colors.white,
-            fontSize: emphasized ? 22 : 16,
+          style: const TextStyle(
+            color: Color(0xFFF5F5F2),
+            fontSize: 13,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -1571,18 +2482,31 @@ class _PremiumAmountRow extends StatelessWidget {
 }
 
 class _PremiumContractTimeline extends StatelessWidget {
-  const _PremiumContractTimeline();
+  const _PremiumContractTimeline({required this.stage});
+
+  final String stage;
 
   @override
   Widget build(BuildContext context) {
-    final steps = ['Solicitud', 'Proveedor', 'Contrato', 'Pago', 'Vuelo'];
-    const completedThrough = 2;
+    const steps = ['Solicitud', 'Proveedor', 'Contrato', 'Pago', 'Vuelo'];
+    final progress = _contractProgress(stage);
+    final activeIndex = progress.$1;
+    final completedThrough = progress.$2;
+    final failedIndex = progress.$3;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _PremiumSectionHeading(title: 'Siguiente paso'),
-        const SizedBox(height: 14),
+        const Text(
+          'PROGRESO DE LA RESERVACIÓN',
+          style: TextStyle(
+            color: Color(0xFFA2AFBE),
+            fontSize: 10,
+            letterSpacing: 1,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 11),
         Row(
           children: [
             for (var index = 0; index < steps.length; index++) ...[
@@ -1590,29 +2514,43 @@ class _PremiumContractTimeline extends StatelessWidget {
                 child: Column(
                   children: [
                     Container(
-                      width: 25,
-                      height: 25,
+                      width: 27,
+                      height: 27,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color:
                             index <= completedThrough
-                                ? const Color(0xFFD7B05C)
-                                : const Color(0xFF111C2C),
+                                ? const Color(0xFF81C995)
+                                : index == failedIndex
+                                ? const Color(0xFF5C2630)
+                                : index == activeIndex
+                                ? const Color(0xFFDCB978)
+                                : const Color(0xFF172637),
                         border: Border.all(
                           color:
                               index <= completedThrough
-                                  ? const Color(0xFFD7B05C)
-                                  : Colors.white.withValues(alpha: .15),
+                                  ? const Color(0xFF81C995)
+                                  : index == failedIndex
+                                  ? const Color(0xFFD77878)
+                                  : index == activeIndex
+                                  ? const Color(0xFFDCB978)
+                                  : const Color(0xFF536274),
                         ),
                       ),
                       child: Icon(
                         index <= completedThrough
                             ? Icons.check_rounded
-                            : Icons.circle_outlined,
+                            : index == failedIndex
+                            ? Icons.close_rounded
+                            : _stepIcons[index],
                         color:
                             index <= completedThrough
-                                ? const Color(0xFF07111D)
-                                : Colors.white.withValues(alpha: .32),
+                                ? const Color(0xFF0A1421)
+                                : index == failedIndex
+                                ? const Color(0xFFFFC2C2)
+                                : index == activeIndex
+                                ? const Color(0xFF0A1421)
+                                : const Color(0xFFA2AFBE),
                         size: 14,
                       ),
                     ),
@@ -1623,8 +2561,10 @@ class _PremiumContractTimeline extends StatelessWidget {
                       style: TextStyle(
                         color:
                             index <= completedThrough
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: .45),
+                                ? const Color(0xFF81C995)
+                                : index == activeIndex
+                                ? const Color(0xFFDCB978)
+                                : const Color(0xFFA2AFBE),
                         fontSize: 9,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1639,8 +2579,8 @@ class _PremiumContractTimeline extends StatelessWidget {
                   margin: const EdgeInsets.only(bottom: 22),
                   color:
                       index < completedThrough
-                          ? const Color(0xFFD7B05C)
-                          : Colors.white.withValues(alpha: .13),
+                          ? const Color(0xFF81C995)
+                          : const Color(0xFF293848),
                 ),
             ],
           ],
@@ -1790,168 +2730,6 @@ class _PremiumContractAccordions extends StatelessWidget {
   }
 }
 
-class _PremiumFullContractCard extends StatelessWidget {
-  const _PremiumFullContractCard({
-    required this.isLoading,
-    required this.onOpen,
-  });
-
-  final bool isLoading;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111C2C),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(15),
-              color: const Color(0xFFD7B05C).withValues(alpha: .1),
-            ),
-            child: const Icon(
-              Icons.picture_as_pdf_outlined,
-              color: Color(0xFFD7B05C),
-              size: 23,
-            ),
-          ),
-          const SizedBox(width: 13),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Contrato completo',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  'Documento legal en PDF',
-                  style: TextStyle(color: Color(0xFF9DA6B3), fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: onOpen,
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFD7B05C),
-            ),
-            child:
-                isLoading
-                    ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFFD7B05C),
-                      ),
-                    )
-                    : const Text(
-                      'Ver documento',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PremiumDocuSignCard extends StatelessWidget {
-  const _PremiumDocuSignCard({
-    required this.isLoading,
-    required this.isWaitingForReturn,
-  });
-
-  final bool isLoading;
-  final bool isWaitingForReturn;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF16273D), Color(0xFF101C2D)],
-        ),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: const Color(0xFFD7B05C).withValues(alpha: .28),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFFD7B05C).withValues(alpha: .1),
-                ),
-                child: const Icon(
-                  Icons.verified_user_outlined,
-                  color: Color(0xFFD7B05C),
-                  size: 23,
-                ),
-              ),
-              const SizedBox(width: 13),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'DocuSign',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    SizedBox(height: 3),
-                    Text(
-                      'Firma digital · 2 minutos',
-                      style: TextStyle(color: Color(0xFFABB3BF), fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            isWaitingForReturn
-                ? 'DocuSign regreso a la app. Usa el boton inferior para validar la firma.'
-                : isLoading
-                ? 'Preparando el enlace seguro de DocuSign...'
-                : 'Revisa el resumen, acepta los terminos y luego firma desde el boton inferior.',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: .72),
-              fontSize: 12.5,
-              height: 1.35,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _PremiumAcceptanceRow extends StatelessWidget {
   const _PremiumAcceptanceRow({required this.value, required this.onChanged});
 
@@ -2042,17 +2820,23 @@ class _PremiumContractMessage extends StatelessWidget {
 class _PremiumContractFooter extends StatelessWidget {
   const _PremiumContractFooter({
     required this.accepted,
+    required this.contractSigned,
+    required this.canSignContract,
+    required this.workflowStage,
     required this.isSigning,
     required this.isDownloading,
     required this.onDownload,
-    required this.onSign,
+    required this.onPrimary,
   });
 
   final bool accepted;
+  final bool contractSigned;
+  final bool canSignContract;
+  final String workflowStage;
   final bool isSigning;
   final bool isDownloading;
   final VoidCallback? onDownload;
-  final VoidCallback? onSign;
+  final VoidCallback? onPrimary;
 
   @override
   Widget build(BuildContext context) {
@@ -2062,78 +2846,131 @@ class _PremiumContractFooter extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+            padding: const EdgeInsets.fromLTRB(16, 9, 16, 10),
             decoration: BoxDecoration(
               color: const Color(0xFF0B1625).withValues(alpha: .94),
               border: Border(
                 top: BorderSide(color: Colors.white.withValues(alpha: .08)),
               ),
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(
-                  height: 54,
-                  child: OutlinedButton.icon(
-                    onPressed: onDownload,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFD7B05C),
-                      side: BorderSide(
-                        color: const Color(0xFFD7B05C).withValues(alpha: .65),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(17),
-                      ),
-                    ),
-                    icon:
-                        isDownloading
-                            ? const SizedBox(
-                              width: 17,
-                              height: 17,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Color(0xFFD7B05C),
-                              ),
-                            )
-                            : const Icon(Icons.download_rounded, size: 19),
-                    label: const Text(
-                      'PDF',
-                      style: TextStyle(fontWeight: FontWeight.w800),
+                if (canSignContract) ...[
+                  const Text(
+                    'Tu firma es el siguiente paso',
+                    style: TextStyle(
+                      color: Color(0xFFF5F5F2),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: onSign,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(54),
-                      backgroundColor: const Color(0xFFD7B05C),
-                      foregroundColor: const Color(0xFF07111D),
-                      disabledBackgroundColor: const Color(0xFF273242),
-                      disabledForegroundColor: Colors.white.withValues(
-                        alpha: .36,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(17),
-                      ),
-                    ),
-                    icon:
-                        isSigning
-                            ? const SizedBox(
-                              width: 17,
-                              height: 17,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Color(0xFF07111D),
-                              ),
-                            )
-                            : const Icon(Icons.draw_rounded, size: 19),
-                    label: Text(
-                      accepted ? 'Firmar contrato' : 'Acepta los términos',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Revisa las condiciones de tu vuelo y firma el contrato para continuar al pago.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFFA2AFBE),
+                      fontSize: 10,
+                      height: 1.25,
                     ),
                   ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  children: [
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        onPressed: onDownload,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDCB978),
+                          side: const BorderSide(color: Color(0xFF536274)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                        ),
+                        icon:
+                            isDownloading
+                                ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFFDCB978),
+                                  ),
+                                )
+                                : const Icon(
+                                  Icons.picture_as_pdf_outlined,
+                                  size: 18,
+                                ),
+                        label: const Text(
+                          'PDF',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: onPrimary,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(50),
+                          backgroundColor: const Color(0xFFDCB978),
+                          foregroundColor: const Color(0xFF0A1421),
+                          disabledBackgroundColor: const Color(0xFF263545),
+                          disabledForegroundColor: const Color(0xFFA2AFBE),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon:
+                            isSigning
+                                ? const SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFF0A1421),
+                                  ),
+                                )
+                                : Icon(
+                                  contractSigned
+                                      ? _contractActionIcon(workflowStage)
+                                      : Icons.draw_outlined,
+                                  size: 18,
+                                ),
+                        label: Text(
+                          isSigning
+                              ? 'Procesando…'
+                              : _contractActionLabel(
+                                workflowStage,
+                                contractSigned,
+                                accepted,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (canSignContract) ...[
+                  const SizedBox(height: 5),
+                  const Text(
+                    'Firma electrónica mediante DocuSign',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFFA2AFBE), fontSize: 9),
+                  ),
+                ],
               ],
             ),
           ),

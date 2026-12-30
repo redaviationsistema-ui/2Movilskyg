@@ -1,4 +1,5 @@
 import Flutter
+import FirebaseMessaging
 import ImageIO
 import UIKit
 import Vision
@@ -6,6 +7,30 @@ import Vision
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var ocrChannel: FlutterMethodChannel?
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+    // FlutterFire normally forwards this through AppDelegate swizzling. Keep an
+    // explicit bridge for the UIScene/implicit-engine lifecycle used by Runner.
+    Messaging.messaging().apnsToken = deviceToken
+    NSLog("[PUSH_DEBUG] APNs registration succeeded token_bytes=%ld", deviceToken.count)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+    let nsError = error as NSError
+    NSLog(
+      "[PUSH_DEBUG] APNs registration failed domain=%@ code=%ld",
+      nsError.domain,
+      nsError.code
+    )
+  }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)

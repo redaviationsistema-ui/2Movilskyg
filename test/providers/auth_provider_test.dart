@@ -571,4 +571,13 @@ class _FakePushNotificationsClient implements PushNotificationsClient {
 
   @override
   Future<String> deviceUuid() async => 'installation-uuid';
+
+  @override
+  Future<void> showLocalDebugNotification() async {}
+
+  @override
+  Future<Map<String, dynamic>> validateDebugRemotePayload() async => {};
+
+  @override
+  Future<Map<String, dynamic>> sendDebugRemoteTest() async => {};
 }

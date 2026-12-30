@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -47,14 +48,14 @@ Future<void> main() async {
   await initializeDateFormatting('es');
   try {
     await PushNotificationsService.initialize();
-  } catch (error, stackTrace) {
+  } catch (error) {
     // Las notificaciones son una capacidad opcional. Un problema de Firebase,
     // FCM o APNs nunca debe bloquear autenticacion, cotizacion ni reservas.
-    debugPrint(
-      '[PUSH] Inicializacion no disponible; la app continuara sin push: '
-      '${error.runtimeType}: $error',
-    );
-    debugPrint('[PUSH] stackTrace=$stackTrace');
+    if (kDebugMode) {
+      debugPrint(
+        '[PUSH_DEBUG] Inicializacion no disponible: ${error.runtimeType}',
+      );
+    }
   }
 
   runApp(const MyApp());
@@ -207,6 +208,7 @@ class _RedSkyAppShellState extends State<_RedSkyAppShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(PushNotificationsService.syncAuthenticatedDevice());
       final context = _navigatorKey.currentContext;
       if (context != null) {
         unawaited(

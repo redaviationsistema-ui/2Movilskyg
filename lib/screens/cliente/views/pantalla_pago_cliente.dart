@@ -1930,6 +1930,8 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   Future<void> _submitReservationCheckoutLink({
     bool forceRecreate = false,
   }) async {
+    if (_openingReservationCheckout) return;
+
     if (_reservationPaymentConfirmed) {
       setState(() {
         _inlineMessage =

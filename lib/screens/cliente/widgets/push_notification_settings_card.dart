@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../services/push_notifications_client.dart';
@@ -27,6 +28,8 @@ class _PushNotificationSettingsCardState
       widget.client ?? const FirebasePushNotificationsClient();
   AuthorizationStatus _status = AuthorizationStatus.notDetermined;
   bool _loading = true;
+  bool _debugActionBusy = false;
+  String? _debugResult;
 
   @override
   void initState() {
@@ -62,6 +65,31 @@ class _PushNotificationSettingsCardState
     setState(() => _loading = true);
     await _client.requestPermissionContextually();
     await _refresh(syncIfAllowed: false);
+  }
+
+  Future<void> _runDebugAction(
+    String successMessage,
+    Future<void> Function() action,
+  ) async {
+    if (!kDebugMode || _debugActionBusy) return;
+    setState(() {
+      _debugActionBusy = true;
+      _debugResult = null;
+    });
+    try {
+      await action();
+      if (mounted) setState(() => _debugResult = successMessage);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () =>
+              _debugResult =
+                  'Diagnóstico no disponible (${error.runtimeType}).',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _debugActionBusy = false);
+    }
   }
 
   bool get _allowed => _isAllowed(_status);
@@ -100,52 +128,121 @@ class _PushNotificationSettingsCardState
           border: Border.all(color: _border),
           borderRadius: BorderRadius.circular(14),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              _allowed
-                  ? Icons.notifications_active_outlined
-                  : Icons.notifications_none_rounded,
-              color: _allowed ? const Color(0xFF55C88B) : _gold,
-              size: 22,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
+            Row(
+              children: [
+                Icon(
+                  _allowed
+                      ? Icons.notifications_active_outlined
+                      : Icons.notifications_none_rounded,
+                  color: _allowed ? const Color(0xFF55C88B) : _gold,
+                  size: 22,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        description,
+                        style: const TextStyle(color: _secondary, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!_allowed)
+                  TextButton(
+                    onPressed: _loading ? null : _activate,
+                    style: TextButton.styleFrom(
+                      foregroundColor: _gold,
+                      minimumSize: const Size(48, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: Text(
+                      denied ? 'Ajustes' : 'Activar',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    description,
-                    style: const TextStyle(color: _secondary, fontSize: 11),
+              ],
+            ),
+            if (kDebugMode) ...[
+              const Divider(color: _border, height: 18),
+              const Text(
+                'Diagnóstico de desarrollo',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Local no usa FCM · validar no entrega · remoto envía solo si el backend autoriza esta cuenta.',
+                style: TextStyle(color: _secondary, fontSize: 10),
+              ),
+              Wrap(
+                spacing: 4,
+                children: [
+                  TextButton(
+                    onPressed:
+                        _debugActionBusy
+                            ? null
+                            : () => _runDebugAction(
+                              'Simulación local: enviada al plugin local; no pasó por FCM.',
+                              _client.showLocalDebugNotification,
+                            ),
+                    child: const Text('Local'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        _debugActionBusy
+                            ? null
+                            : () => _runDebugAction(
+                              'Payload válido; no se envió.',
+                              () async {
+                                await _client.validateDebugRemotePayload();
+                              },
+                            ),
+                    child: const Text('Validar payload'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        _debugActionBusy
+                            ? null
+                            : () => _runDebugAction(
+                              'FCM aceptó el envío; la recepción no está confirmada.',
+                              () async {
+                                final result =
+                                    await _client.sendDebugRemoteTest();
+                                if (result['result'] != 'accepted_by_fcm') {
+                                  throw StateError('remote_not_accepted');
+                                }
+                              },
+                            ),
+                    child: const Text('Remoto de prueba'),
                   ),
                 ],
               ),
-            ),
-            if (!_allowed)
-              TextButton(
-                onPressed: _loading ? null : _activate,
-                style: TextButton.styleFrom(
-                  foregroundColor: _gold,
-                  minimumSize: const Size(48, 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+              if (_debugResult != null)
+                Text(
+                  _debugResult!,
+                  style: const TextStyle(color: _secondary, fontSize: 10),
                 ),
-                child: Text(
-                  denied ? 'Ajustes' : 'Activar',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+            ],
           ],
         ),
       ),

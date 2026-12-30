@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/billable_hours_formatter.dart';
 import '../core/cliente_api.dart';
@@ -56,6 +57,7 @@ class ReservationProvider extends ChangeNotifier {
     dashboardData = null;
     selectedQuoteMatch = null;
     _lastCreatedFlightRequestPayload = null;
+    _flightRequestCreationIdempotencyKey = null;
     name = null;
     email = null;
     phone = null;
@@ -119,6 +121,7 @@ class ReservationProvider extends ChangeNotifier {
   Map<String, dynamic>? dashboardData;
   Map<String, dynamic>? selectedQuoteMatch;
   Map<String, dynamic>? _lastCreatedFlightRequestPayload;
+  String? _flightRequestCreationIdempotencyKey;
   Map<String, dynamic>? _lastQuotePreviewPayload;
   List<Map<String, dynamic>> _lastQuotedLegs = const [];
   int _lastQuotedPassengers = 1;
@@ -734,9 +737,17 @@ class ReservationProvider extends ChangeNotifier {
       allowSnapshotFallback: validationError != null,
     );
     _lastCreatedFlightRequestPayload = payload;
+    final idempotencyKey =
+        _flightRequestCreationIdempotencyKey ??= const Uuid().v4();
 
-    final response = await _api.createFlightRequestPayload(payload);
+    final response = await _api.createFlightRequestPayload(
+      payload,
+      idempotencyKey: idempotencyKey,
+    );
     rememberCreatedFlightRequest(response);
+    if (createdFlightRequestIdFromResponse(response)?.isNotEmpty == true) {
+      _flightRequestCreationIdempotencyKey = null;
+    }
 
     return response;
   }
