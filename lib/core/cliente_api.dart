@@ -674,6 +674,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> createClientReservation({
     required String flightRequestId,
+    String? correlationId,
   }) {
     final normalizedFlightRequestId = flightRequestId.trim();
     if (normalizedFlightRequestId.isEmpty) {
@@ -693,6 +694,8 @@ class ApiClient {
               'create-reservation',
               normalizedFlightRequestId,
             ),
+            if (correlationId != null && correlationId.trim().isNotEmpty)
+              'X-Correlation-ID': correlationId.trim(),
           },
         );
       } on ApiException catch (error) {
@@ -718,6 +721,7 @@ class ApiClient {
   Future<String> ensureClientReservation({
     required String flightRequestId,
     String? existingReservationId,
+    String? correlationId,
   }) async {
     final normalizedReservationId = existingReservationId?.trim() ?? '';
     if (normalizedReservationId.isNotEmpty) {
@@ -726,14 +730,40 @@ class ApiClient {
 
     final payload = await createClientReservation(
       flightRequestId: flightRequestId,
+      correlationId: correlationId,
     );
-    final reservationId = _firstTextValue(payload, const [
-      'reservation_id',
-      'reservationId',
-      'booking_id',
-      'bookingId',
-      'id',
-    ]);
+    final nestedReservation =
+        payload['reservation'] is Map
+            ? Map<String, dynamic>.from(payload['reservation'] as Map)
+            : const <String, dynamic>{};
+    final data =
+        payload['data'] is Map
+            ? Map<String, dynamic>.from(payload['data'] as Map)
+            : const <String, dynamic>{};
+    final nestedDataReservation =
+        data['reservation'] is Map
+            ? Map<String, dynamic>.from(data['reservation'] as Map)
+            : const <String, dynamic>{};
+    final reservationId =
+        _firstTextValue(payload, const [
+              'reservation_id',
+              'reservationId',
+              'booking_id',
+              'bookingId',
+            ]).isNotEmpty
+            ? _firstTextValue(payload, const [
+              'reservation_id',
+              'reservationId',
+              'booking_id',
+              'bookingId',
+            ])
+            : (nestedReservation['id'] ??
+                        nestedDataReservation['id'] ??
+                        data['reservation_id'] ??
+                        payload['id'])
+                    ?.toString()
+                    .trim() ??
+                '';
     if (reservationId.isEmpty) {
       throw const ApiException(
         'No fue posible crear reservation porque el backend no devolvio reservation_id.',
@@ -760,6 +790,7 @@ class ApiClient {
     required String reservationId,
     String? flightRequestId,
     required Map<String, dynamic> contractPayload,
+    String? correlationId,
   }) {
     final normalizedReservationId = reservationId.trim();
     if (normalizedReservationId.isEmpty) {
@@ -792,6 +823,8 @@ class ApiClient {
           'regenerate-contract',
           normalizedReservationId,
         ),
+        if (correlationId != null && correlationId.trim().isNotEmpty)
+          'X-Correlation-ID': correlationId.trim(),
       },
     );
   }

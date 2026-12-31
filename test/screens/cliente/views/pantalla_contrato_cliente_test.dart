@@ -61,62 +61,68 @@ void main() {
     );
   }
 
-  testWidgets('shows the compact Charter itinerary and pending contract step', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'does not invent Charter legs from root endpoints or return date',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(
-      screen({
-        'workflow_status': 'contract_pending',
-        'origin_icao_code': 'MMTO',
-        'origin_city': 'Toluca',
-        'destination_icao_code': 'MMPR',
-        'destination_city': 'Puerto Vallarta',
-        'departure_datetime': '2026-12-30T09:30:00',
-        'return_datetime': '2027-01-02T17:15:00',
-        'aircraft_name': 'Learjet 45',
-        'passengers': 6,
-        'currency': 'MXN',
-        'final_price': 125000,
-        'deposit_amount': 50000,
-        'balance_amount': 75000,
-      }),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        screen({
+          'workflow_status': 'contract_pending',
+          'contract': {
+            'terms_snapshot': {'itinerary_segments': []},
+          },
+          'legs': [
+            {'leg_order': 1, 'origin': 'MMTO', 'destination': 'MMPR'},
+          ],
+          'origin_icao_code': 'MMTO',
+          'origin_city': 'Toluca',
+          'destination_icao_code': 'MMPR',
+          'destination_city': 'Puerto Vallarta',
+          'departure_datetime': '2026-12-30T09:30:00',
+          'return_datetime': '2027-01-02T17:15:00',
+          'aircraft_name': 'Learjet 45',
+          'passengers': 6,
+          'currency': 'MXN',
+          'final_price': 125000,
+          'deposit_amount': 50000,
+          'balance_amount': 75000,
+        }),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Contrato de vuelo'), findsOneWidget);
-    expect(find.text('MMTO'), findsAtLeastNWidgets(1));
-    expect(find.text('MMPR'), findsAtLeastNWidgets(1));
-    expect(find.text('Puerto Vallarta'), findsAtLeastNWidgets(1));
-    expect(find.text('Vuelo de ida'), findsOneWidget);
-    expect(find.text('Vuelo de regreso'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('RESUMEN COMERCIAL'),
-      100,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text(r'$125,000.00 MXN'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('He leído el resumen del contrato y acepto los términos.'),
-      120,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.text('He leído el resumen del contrato y acepto los términos.'),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Tu firma es el siguiente paso'), findsOneWidget);
-    expect(find.text('Revisar y firmar contrato →'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('Contrato de vuelo'), findsOneWidget);
+      expect(find.text('MMTO'), findsNothing);
+      expect(find.text('MMPR'), findsNothing);
+      expect(find.text('Vuelo de ida'), findsNothing);
+      expect(find.text('Vuelo de regreso'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('RESUMEN COMERCIAL'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(r'$125,000.00 MXN'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('He leído el resumen del contrato y acepto los términos.'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('He leído el resumen del contrato y acepto los términos.'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Tu firma es el siguiente paso'), findsOneWidget);
+      expect(find.text('Revisar y firmar contrato →'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('routes a signed contract to the existing payment flow', (
+  testWidgets('stale payment_pending workflow cannot bypass DocuSign', (
     tester,
   ) async {
     var continued = false;
@@ -126,11 +132,20 @@ void main() {
       }, onContinue: () => continued = true),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('He leído el resumen del contrato y acepto los términos.'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(
+      find.text('He leído el resumen del contrato y acepto los términos.'),
+    );
+    await tester.pumpAndSettle();
 
-    expect(find.text('Tu firma es el siguiente paso'), findsNothing);
-    expect(find.text('Continuar al pago →'), findsOneWidget);
-    await tester.tap(find.text('Continuar al pago →'));
-    expect(continued, isTrue);
+    expect(find.text('Tu firma es el siguiente paso'), findsOneWidget);
+    expect(find.text('Revisar y firmar contrato →'), findsOneWidget);
+    expect(find.text('Continuar al pago →'), findsNothing);
+    expect(continued, isFalse);
     expect(tester.takeException(), isNull);
   });
 

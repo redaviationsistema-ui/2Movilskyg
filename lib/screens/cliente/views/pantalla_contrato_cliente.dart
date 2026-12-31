@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:signature/signature.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/acceso_comercial_cliente.dart';
 import '../../../core/client_workflow_status.dart';
@@ -170,7 +171,18 @@ class _ClientContractScreenState extends State<ClientContractScreen>
           ..writeln('Operador: ${model.operatorLabel}')
           ..writeln('Costo total: ${model.finalPriceLabel}')
           ..writeln()
-          ..writeln('Incluye:');
+          ..writeln('Itinerario contratado:');
+
+    for (final leg in model.legs) {
+      buffer.writeln(
+        '${leg.order}. ${leg.origin} → ${leg.destination} | Salida local: ${leg.departureDate} ${leg.departureTime}'
+        '${leg.arrivalDate.isNotEmpty ? ' | Llegada local: ${leg.arrivalDate} ${leg.arrivalTime}' : ''}',
+      );
+    }
+
+    buffer
+      ..writeln()
+      ..writeln('Incluye:');
 
     for (final item in _includesItems) {
       buffer.writeln('- $item');
@@ -216,19 +228,23 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     ''';
 
     final itineraryRows =
-        model.legs
-            .map(
-              (leg) => '''
+        model.legs.isEmpty
+            ? '<tr><td colspan="7">No hay tramos de vuelo contratados persistidos para esta reservación.</td></tr>'
+            : model.legs
+                .map(
+                  (leg) => '''
           <tr>
             <td>${leg.order}</td>
             <td>${_escapeHtml(leg.origin)}</td>
             <td>${_escapeHtml(leg.destination)}</td>
-            <td>${_escapeHtml(_datePart(leg.rawDeparture))}</td>
-            <td>${_escapeHtml(_timePart(leg.rawDeparture))}</td>
+            <td>${_escapeHtml(leg.departureDate)}</td>
+            <td>${_escapeHtml(leg.departureTime)}</td>
+            <td>${_escapeHtml(leg.arrivalDate.isEmpty ? '—' : leg.arrivalDate)}</td>
+            <td>${_escapeHtml(leg.arrivalTime.isEmpty ? '—' : leg.arrivalTime)}</td>
           </tr>
           ''',
-            )
-            .join();
+                )
+                .join();
     final coverCards =
         [
           ('Reserva', model.code),
@@ -329,6 +345,10 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     .annex-table-wrap, .accounts-grid, .signatures-grid { display: grid; gap: 0.75rem; }
     .annex-table { width: 100%; border-collapse: collapse; border: 1px solid #ddd4c6; border-radius: 8px; overflow: hidden; background: #fcfaf6; table-layout: fixed; font-size: 10px !important; }
     .annex-table th, .annex-table td { padding: 6px 8px !important; border-bottom: 1px solid #e2d8c9; text-align: left; vertical-align: top; word-break: normal; overflow-wrap: break-word; font-size: 10px !important; }
+    .summary-card--route strong { overflow-wrap: anywhere; word-break: break-word; }
+    .itinerary-table { break-inside: auto; page-break-inside: auto; font-size: 9px !important; }
+    .itinerary-table thead { display: table-header-group; }
+    .itinerary-table tr { break-inside: avoid; page-break-inside: avoid; }
     .annex-table th { width: 16%; background: #f1eadc; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; }
     .annex-table td { font-weight: 600; line-height: 1.35; }
     .annex-table__spacer { background: #faf8f3; }
@@ -433,11 +453,11 @@ class _ClientContractScreenState extends State<ClientContractScreen>
             <table class="annex-table contract-table"><tbody>$summaryRows</tbody></table>
           </div>
           <div class="annex-legs">
-            <strong>Itinerario</strong>
+            <strong>Itinerario contratado · Fechas y horarios del servicio</strong>
             <div class="annex-table-wrap">
-              <table class="annex-table contract-table">
+              <table class="annex-table contract-table itinerary-table">
                 <thead>
-                  <tr><th>Tramo</th><th>Origen</th><th>Destino</th><th>Fecha</th><th>Hora</th></tr>
+                  <tr><th>N.º tramo</th><th>Aeropuerto de origen</th><th>Aeropuerto de destino</th><th>Fecha de salida</th><th>Hora local de salida</th><th>Fecha de llegada</th><th>Hora local de llegada</th></tr>
                 </thead>
                 <tbody>$itineraryRows</tbody>
               </table>
@@ -553,16 +573,9 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     final workflowStage = _resolvedWorkflowStage(request);
     final actionStage =
         _isPaymentProcessing(request) ? 'payment_processing' : workflowStage;
-    final contractSigned =
-        _verifiedContractStatus == 'completed' ||
-        const {
-          'contract_signed',
-          'payment_pending',
-          'payment_confirmed',
-          'flight_confirmed',
-          'tracking_live',
-          'completed',
-        }.contains(workflowStage);
+    // Only Laravel's contract-status endpoint may confirm signature. A
+    // payment/workflow phase can be stale and must never skip DocuSign.
+    final contractSigned = _verifiedContractStatus == 'completed';
     final canSignContract =
         const {
           'provider_accepted',
@@ -691,7 +704,13 @@ class _ClientContractScreenState extends State<ClientContractScreen>
       ...request,
       if (status.isNotEmpty) 'contract_status': status,
     };
-    return resolveClientWorkflowStage(normalized);
+    final stage = resolveClientWorkflowStage(normalized);
+    if (status != 'completed' &&
+        const {'contract_signed', 'payment_pending'}.contains(stage) &&
+        const {'', 'generated', 'sent'}.contains(status)) {
+      return 'contract_pending';
+    }
+    return stage;
   }
 
   String _humanizeContractStatus(String status) {
@@ -872,6 +891,9 @@ class _ClientContractScreenState extends State<ClientContractScreen>
       _showAvailabilityAlternatives = false;
       _submitMessage = 'Preparando enlace seguro de DocuSign...';
     });
+    final correlationId = const Uuid().v4();
+    var diagnosticReservationId = reservationId;
+    var diagnosticEndpoint = '/cliente/reservas';
 
     try {
       debugPrint(
@@ -881,7 +903,11 @@ class _ClientContractScreenState extends State<ClientContractScreen>
         request: request,
         reservationId: reservationId,
         flightRequestId: flightRequestId,
+        correlationId: correlationId,
       );
+      diagnosticReservationId = resolvedReservationId;
+      diagnosticEndpoint =
+          '/cliente/reservas/{reservationId}/contrato/docusign';
       if (reservationId.trim().isEmpty) {
         debugPrint('[DocuSign] reservation creada: $resolvedReservationId');
       }
@@ -917,6 +943,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
               'return_context': 'mobile',
               'document_source': 'immutable_reservation_snapshot',
             },
+            correlationId: correlationId,
           );
         } on ApiException catch (error) {
           throw ApiException(
@@ -958,16 +985,46 @@ class _ClientContractScreenState extends State<ClientContractScreen>
         return;
       }
       final httpStatus = error.statusCode;
+      final errorCode = _firstNonEmpty([
+        error.payload?['code']?.toString() ?? '',
+        error.payload?['error_code']?.toString() ?? '',
+      ]);
+      final exceptionType =
+          error.cause?.runtimeType.toString() ?? 'ApiException';
       debugPrint(
-        '[Charter DocuSign] preparation failed '
-        'status=${httpStatus ?? 'network'}',
+        '[Charter DocuSign] preparation failed method=POST '
+        'endpoint=$diagnosticEndpoint '
+        'httpStatus=${httpStatus ?? 'none'} '
+        'flightRequestId=$flightRequestId reservationId=$diagnosticReservationId '
+        'backendCode=${errorCode.isEmpty ? 'none' : errorCode} '
+        'exceptionType=$exceptionType correlationId=$correlationId',
       );
       if (!mounted) return;
+      final reviewMessage = switch (errorCode) {
+        'CONTRACT_ENVELOPE_DOCUMENT_REVIEW_REQUIRED' =>
+          'Este contrato está en revisión administrativa porque DocuSign conserva una versión anterior o no verificable. El envelope no fue cancelado; vuelve a intentar cuando termine la revisión.',
+        'CONTRACT_ENVELOPE_REPLACEMENT_IN_PROGRESS' =>
+          'Estamos comprobando y actualizando el contrato vigente en DocuSign. Intenta nuevamente en unos segundos para abrir la firma.',
+        'CHARTER_ENVELOPE_INSPECTION_FAILED' ||
+        'ENVELOPE_DOCUMENT_ARCHIVE_FAILED' ||
+        'DOCUSIGN_ENVELOPE_CANCELLATION_UNCONFIRMED' =>
+          'No pudimos verificar con seguridad el contrato anterior. Se conserva su estado y no se abrió un contrato duplicado; vuelve a intentar en unos segundos.',
+        'CHARTER_REPLACEMENT_RETRY_REQUIRED' =>
+          'El contrato quedó listo para reintentar el envío de firma. Vuelve a abrir la acción desde esta reservación.',
+        _ => '',
+      };
       setState(() {
         _showAvailabilityAlternatives = false;
         _submitMessage =
-            httpStatus == null
-                ? 'No fue posible preparar DocuSign. Verifica tu conexión e inténtalo nuevamente.'
+            reviewMessage.isNotEmpty
+                ? reviewMessage
+                : httpStatus == null &&
+                    (error.cause is SocketException ||
+                        error.cause is TimeoutException ||
+                        exceptionType.contains('ClientException'))
+                ? 'No fue posible conectar con el servidor. Verifica tu conexión e inténtalo nuevamente.'
+                : httpStatus == null
+                ? error.message
                 : 'Error de DocuSign (HTTP $httpStatus). ${error.message}';
       });
     } catch (error) {
@@ -1165,6 +1222,7 @@ class _ClientContractScreenState extends State<ClientContractScreen>
     required Map<String, dynamic> request,
     required String reservationId,
     required String flightRequestId,
+    String? correlationId,
   }) async {
     final existingReservationId = reservationId.trim();
     if (existingReservationId.isNotEmpty) return existingReservationId;
@@ -1176,19 +1234,13 @@ class _ClientContractScreenState extends State<ClientContractScreen>
       );
     }
 
-    final flightRequest = await ApiClient.instance.getClientFlightRequest(
-      normalizedFlightRequestId,
-    );
-    final reservation = _nestedMap(flightRequest['reservation']);
-    final resolvedReservationId = _firstNonEmpty([
-      flightRequest['reservation_id']?.toString() ?? '',
-      reservation['id']?.toString() ?? '',
-    ]);
-    if (resolvedReservationId.isEmpty) {
-      throw const ApiException(
-        'La solicitud Chárter todavía no tiene una reservación asociada.',
-      );
-    }
+    // Accepting a quote does not create a reservation. Laravel's endpoint is
+    // idempotent by flight_request_id and creates or recovers it safely.
+    final resolvedReservationId = await ApiClient.instance
+        .ensureClientReservation(
+          flightRequestId: normalizedFlightRequestId,
+          correlationId: correlationId,
+        );
     request['reservation_id'] = resolvedReservationId;
     request['booking_id'] = resolvedReservationId;
     return resolvedReservationId;
@@ -1736,30 +1788,31 @@ class _CharterItinerary {
 
   factory _CharterItinerary.fromRequest(Map<String, dynamic> request) {
     final reservation = _mapValue(request['reservation']);
-    final sources = [request, reservation];
-    List<dynamic> rawSegments = const [];
-    for (final source in sources) {
-      for (final key in const [
-        'legs',
-        'itinerary_segments',
-        'flight_segments',
-        'segments',
-      ]) {
-        final value = source[key];
-        if (value is List && value.isNotEmpty) {
-          rawSegments = value;
-          break;
+    final contract = _mapValue(request['contract'] ?? reservation['contract']);
+    final terms = _mapValue(contract['terms_snapshot']);
+    final flightRequest = _mapValue(reservation['flight_request']);
+    final sources = [terms, reservation, flightRequest, request];
+    final frozenSegments = terms['itinerary_segments'];
+    List<dynamic> rawSegments =
+        frozenSegments is List ? frozenSegments : const [];
+    if (frozenSegments is! List) {
+      for (final source in [reservation, flightRequest, request]) {
+        for (final key in const [
+          'legs',
+          'flight_segments',
+          'segments',
+          'itinerary_segments',
+        ]) {
+          final value = source[key];
+          if (value is List && value.isNotEmpty) {
+            rawSegments = value;
+            break;
+          }
         }
+        if (rawSegments.isNotEmpty) break;
       }
-      if (rawSegments.isNotEmpty) break;
     }
 
-    final tripType = _itineraryValue(sources, const [
-      'trip_type',
-      'tripType',
-      'flight_type',
-      'journey_type',
-    ]).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     final globalAircraft = _itineraryValue(sources, const [
       'aircraft_name',
       'aircraft_model',
@@ -1774,81 +1827,16 @@ class _CharterItinerary {
         final record = Map<String, dynamic>.from(raw);
         if (_isRepositioningSegment(record)) continue;
         final segment = _CharterFlightSegment.fromRecord(record);
-        if (segment.hasRouteData &&
-            !segments.any(
-              (existing) => existing.identity == segment.identity,
-            )) {
-          segments.add(segment);
-        }
-      }
-    } else {
-      final rootSegment = _CharterFlightSegment.fromRecord(request);
-      if (rootSegment.hasRouteData) segments.add(rootSegment);
-      final requirements =
-          request['requirements'] ?? reservation['requirements'];
-      if (requirements is List) {
-        for (final raw in requirements) {
-          if (raw is! Map) continue;
-          final record = Map<String, dynamic>.from(raw);
-          if (_isRepositioningSegment(record)) continue;
-          final segment = _CharterFlightSegment.fromRecord(record);
-          if (segment.hasRouteData &&
-              !segments.any(
-                (existing) => existing.identity == segment.identity,
-              )) {
-            segments.add(segment);
-          }
-        }
+        if (segment.hasRouteData) segments.add(segment);
       }
     }
 
-    final returnDateTime = _itineraryValue(sources, const [
-      'return_datetime',
-      'return_departure_datetime',
-      'return_at',
-    ]);
-    final returnDate = _itineraryValue(sources, const ['return_date']);
-    final returnTime = _itineraryValue(sources, const ['return_time']);
-    final hasReturnData =
-        returnDateTime.isNotEmpty ||
-        returnDate.isNotEmpty ||
-        returnTime.isNotEmpty;
-
-    var mode = switch (tripType) {
-      'roundtrip' || 'round' || 'return' => _CharterTripMode.roundTrip,
-      'multileg' || 'multicity' || 'multiway' => _CharterTripMode.multiLeg,
-      'oneway' || 'single' || 'singleleg' => _CharterTripMode.oneWay,
-      _ =>
-        segments.length > 2
-            ? _CharterTripMode.multiLeg
-            : segments.length == 2 && _areReverseSegments(segments)
+    final mode =
+        segments.length == 2 && _areReverseSegments(segments)
             ? _CharterTripMode.roundTrip
             : segments.length > 1
             ? _CharterTripMode.multiLeg
-            : hasReturnData
-            ? _CharterTripMode.roundTrip
-            : _CharterTripMode.oneWay,
-    };
-
-    if (mode == _CharterTripMode.roundTrip &&
-        segments.length == 1 &&
-        hasReturnData) {
-      final outbound = segments.single;
-      final returnSegment = outbound.reversed(
-        departure:
-            returnDateTime.isNotEmpty
-                ? returnDateTime
-                : '$returnDate $returnTime'.trim(),
-        aircraft: _itineraryValue(sources, const [
-          'return_aircraft_name',
-          'return_aircraft_model',
-        ]),
-      );
-      segments.add(returnSegment);
-    }
-    if (mode == _CharterTripMode.roundTrip && segments.length > 2) {
-      mode = _CharterTripMode.multiLeg;
-    }
+            : _CharterTripMode.oneWay;
 
     return _CharterItinerary(
       mode: mode,
@@ -2066,7 +2054,13 @@ String _firstRecordValue(Map<String, dynamic> record, List<String> keys) {
   final rawAirport = record[prefix];
   if (rawAirport is String && rawAirport.trim().isNotEmpty) {
     final value = rawAirport.trim();
-    if (code.isEmpty && RegExp(r'^[A-Za-z0-9]{3,4}$').hasMatch(value)) {
+    if (code.isEmpty && value.contains(' · ')) {
+      final parts = value.split(' · ');
+      code = parts.first.trim();
+      if (city.isEmpty && parts.length > 1) {
+        city = parts.sublist(1).join(' · ').trim();
+      }
+    } else if (code.isEmpty && RegExp(r'^[A-Za-z0-9]{3,4}$').hasMatch(value)) {
       code = value;
     } else if (city.isEmpty) {
       city = value;
@@ -2081,12 +2075,23 @@ String _firstRecordValue(Map<String, dynamic> record, List<String> keys) {
   required List<String> dateKeys,
   required List<String> timeKeys,
 }) {
-  final rawDateTime = _firstRecordValue(record, dateTimeKeys);
-  if (rawDateTime.isNotEmpty) return _splitRawDateTime(rawDateTime);
   final rawDate = _firstRecordValue(record, dateKeys);
   final rawTime = _firstRecordValue(record, timeKeys);
-  final formattedDate = _formatRawDate(rawDate);
-  return (formattedDate, rawTime);
+  final timezone = _firstRecordValue(record, [
+    if (dateTimeKeys.first.startsWith('arrival'))
+      'arrival_timezone'
+    else
+      'departure_timezone',
+  ]);
+  if (rawDate.isNotEmpty || rawTime.isNotEmpty) {
+    return (
+      rawDate.isNotEmpty ? _formatRawDate(rawDate) : '',
+      [rawTime, timezone].where((value) => value.isNotEmpty).join(' '),
+    );
+  }
+  final rawDateTime = _firstRecordValue(record, dateTimeKeys);
+  if (rawDateTime.isNotEmpty) return _splitRawDateTime(rawDateTime);
+  return ('', '');
 }
 
 (String, String) _splitRawDateTime(String value) {
@@ -5664,7 +5669,8 @@ class _ContractModel {
     String? fallbackCustomerName,
     String? fallbackRepresentativeName,
   }) {
-    final routeLabel = _routeLabel(request);
+    final legs = _legs(request);
+    final routeLabel = _routeLabelFromLegs(legs);
     final customerName = _firstMeaningfulText([
       request['client_name'],
       request['customer_name'],
@@ -5689,12 +5695,8 @@ class _ContractModel {
       customerName: customerName,
       representativeName: representativeName,
       routeLabel: routeLabel,
-      departureLabel: _formatDateTime(
-        request['date']?.toString() ??
-            request['departure_datetime']?.toString() ??
-            request['created_at']?.toString() ??
-            '',
-      ),
+      departureLabel:
+          legs.isNotEmpty ? legs.first.departure : 'Fecha por confirmar',
       aircraftLabel:
           request['aircraft_name']?.toString() ??
           request['aircraft_model']?.toString() ??
@@ -5716,13 +5718,11 @@ class _ContractModel {
       finalPriceLabel: _priceLabel(request),
       depositLabel: _depositLabel(request),
       balanceLabel: _balanceLabel(request),
-      compactDepartureLabel: _compactDateTime(
-        request['date']?.toString() ??
-            request['departure_datetime']?.toString() ??
-            request['created_at']?.toString() ??
-            '',
-      ),
-      legs: _legs(request),
+      compactDepartureLabel:
+          legs.isNotEmpty
+              ? '${legs.first.departureDate} ${legs.first.departureTime}'.trim()
+              : 'Fecha por confirmar',
+      legs: legs,
     );
   }
 
@@ -5767,6 +5767,11 @@ class _ContractModel {
                   'destination': leg.destination,
                   'departure': leg.rawDeparture,
                   'departure_label': leg.departure,
+                  'departure_date': leg.departureDate,
+                  'departure_time': leg.departureTime,
+                  'arrival': leg.rawArrival,
+                  'arrival_date': leg.arrivalDate,
+                  'arrival_time': leg.arrivalTime,
                 },
               )
               .toList(),
@@ -5777,7 +5782,8 @@ class _ContractModel {
                   'order': leg.order,
                   'origin': leg.origin,
                   'destination': leg.destination,
-                  'departure': leg.departure,
+                  'departure': leg.rawDeparture,
+                  'arrival': leg.rawArrival,
                 },
               )
               .toList(),
@@ -5798,13 +5804,15 @@ class _ContractModel {
     return 'SKY-${raw.padLeft(4, '0')}';
   }
 
-  static String _routeLabel(Map<String, dynamic> request) {
-    final origin =
-        request['origin']?.toString() ??
-        request['base_airport']?.toString() ??
-        'Origen';
-    final destination = request['destination']?.toString() ?? 'Destino';
-    return '$origin → $destination';
+  static String _routeLabelFromLegs(List<_ContractLeg> legs) {
+    if (legs.isEmpty) return 'Itinerario por confirmar';
+    final path = <String>[];
+    final firstOrigin = legs.first.origin.trim();
+    if (firstOrigin.isNotEmpty) path.add(firstOrigin);
+    for (final leg in legs) {
+      if (leg.destination.trim().isNotEmpty) path.add(leg.destination.trim());
+    }
+    return path.length > 1 ? path.join(' → ') : 'Itinerario por confirmar';
   }
 
   static String _priceLabel(Map<String, dynamic> request) {
@@ -5841,46 +5849,30 @@ class _ContractModel {
   }
 
   static List<_ContractLeg> _legs(Map<String, dynamic> request) {
+    final reservation = _mapValue(request['reservation']);
+    final contract = _mapValue(request['contract'] ?? reservation['contract']);
+    final terms = _mapValue(contract['terms_snapshot']);
+    final flightRequest = _mapValue(reservation['flight_request']);
+    final frozen = terms['itinerary_segments'];
+    final reserved = reservation['legs'];
+    final requested = flightRequest['legs'] ?? request['legs'];
+    final rawSegments =
+        frozen is List
+            ? frozen
+            : reserved is List && reserved.isNotEmpty
+            ? reserved
+            : requested is List
+            ? requested
+            : const <dynamic>[];
     final legs = <_ContractLeg>[];
-    final baseDate =
-        request['date']?.toString() ??
-        request['departure_datetime']?.toString() ??
-        '';
-
-    legs.add(
-      _ContractLeg(
-        order: 1,
-        origin:
-            request['origin']?.toString() ??
-            request['base_airport']?.toString() ??
-            'Origen',
-        destination: request['destination']?.toString() ?? 'Destino',
-        departure: _formatDateTime(baseDate),
-        rawDeparture: _rawDateTime(baseDate),
-      ),
-    );
-
-    final requirements = request['requirements'];
-    if (requirements is List) {
-      for (var i = 0; i < requirements.length; i++) {
-        final leg = requirements[i];
-        if (leg is! Map) continue;
-        final item = Map<String, dynamic>.from(leg);
-        final date =
-            item['departure_datetime']?.toString() ??
-            '${item['date'] ?? ''}T${item['time'] ?? '09:00'}';
-        legs.add(
-          _ContractLeg(
-            order: i + 2,
-            origin: item['origin']?.toString() ?? 'Origen',
-            destination: item['destination']?.toString() ?? 'Destino',
-            departure: _formatDateTime(date),
-            rawDeparture: _rawDateTime(date),
-          ),
-        );
-      }
+    for (var index = 0; index < rawSegments.length; index++) {
+      final raw = rawSegments[index];
+      if (raw is! Map) continue;
+      final record = Map<String, dynamic>.from(raw);
+      if (_isRepositioningSegment(record)) continue;
+      legs.add(_ContractLeg.fromRecord(record, index + 1));
     }
-
+    legs.sort((a, b) => a.order.compareTo(b.order));
     return legs;
   }
 
@@ -5934,6 +5926,11 @@ class _ContractLeg {
     required this.destination,
     required this.departure,
     required this.rawDeparture,
+    required this.departureDate,
+    required this.departureTime,
+    required this.rawArrival,
+    required this.arrivalDate,
+    required this.arrivalTime,
   });
 
   final int order;
@@ -5941,6 +5938,98 @@ class _ContractLeg {
   final String destination;
   final String departure;
   final String rawDeparture;
+  final String departureDate;
+  final String departureTime;
+  final String rawArrival;
+  final String arrivalDate;
+  final String arrivalTime;
+
+  factory _ContractLeg.fromRecord(
+    Map<String, dynamic> record,
+    int fallbackOrder,
+  ) {
+    final rawDeparture = _firstRecordValue(record, const [
+      'departure',
+      'departure_datetime',
+      'departure_at',
+      'start_datetime',
+    ]);
+    final rawArrival = _firstRecordValue(record, const [
+      'arrival',
+      'arrival_datetime',
+      'arrival_at',
+      'estimated_arrival_datetime',
+    ]);
+    final departureDate = _firstRecordValue(record, const ['departure_date']);
+    final departureTime = _firstRecordValue(record, const ['departure_time']);
+    final arrivalDate = _firstRecordValue(record, const ['arrival_date']);
+    final arrivalTime = _firstRecordValue(record, const ['arrival_time']);
+    final departureZone = _firstRecordValue(record, const [
+      'departure_timezone',
+    ]);
+    final arrivalZone = _firstRecordValue(record, const ['arrival_timezone']);
+    final resolvedDepartureDate =
+        departureDate.isNotEmpty
+            ? departureDate
+            : _rawContractDatePart(rawDeparture);
+    final resolvedDepartureTime =
+        departureTime.isNotEmpty
+            ? [
+              departureTime,
+              departureZone,
+            ].where((value) => value.isNotEmpty).join(' ')
+            : _rawContractTimePart(rawDeparture);
+    final resolvedArrivalDate =
+        arrivalDate.isNotEmpty
+            ? arrivalDate
+            : (rawArrival.isNotEmpty ? _rawContractDatePart(rawArrival) : '');
+    final resolvedArrivalTime =
+        arrivalTime.isNotEmpty
+            ? [
+              arrivalTime,
+              arrivalZone,
+            ].where((value) => value.isNotEmpty).join(' ')
+            : (rawArrival.isNotEmpty ? _rawContractTimePart(rawArrival) : '');
+    final origin = _segmentAirport(record, 'origin');
+    final destination = _segmentAirport(record, 'destination');
+
+    return _ContractLeg(
+      order:
+          int.tryParse(
+            record['order']?.toString() ??
+                record['leg_order']?.toString() ??
+                '',
+          ) ??
+          fallbackOrder,
+      origin: origin.$2.isNotEmpty ? '${origin.$1} · ${origin.$2}' : origin.$1,
+      destination:
+          destination.$2.isNotEmpty
+              ? '${destination.$1} · ${destination.$2}'
+              : destination.$1,
+      departure: [
+        resolvedDepartureDate,
+        resolvedDepartureTime,
+      ].where((value) => value.isNotEmpty).join(' · '),
+      rawDeparture: rawDeparture,
+      departureDate:
+          resolvedDepartureDate.isNotEmpty ? resolvedDepartureDate : '—',
+      departureTime:
+          resolvedDepartureTime.isNotEmpty ? resolvedDepartureTime : '—',
+      rawArrival: rawArrival,
+      arrivalDate: resolvedArrivalDate,
+      arrivalTime: resolvedArrivalTime,
+    );
+  }
+}
+
+String _rawContractDatePart(String value) {
+  final parts = value.trim().split(RegExp(r'\s+'));
+  return parts.isEmpty ? '' : parts.first;
+}
+
+String _rawContractTimePart(String value) {
+  final parts = value.trim().split(RegExp(r'\s+'));
+  return parts.length < 2 ? '' : parts.sublist(1).join(' ');
 }
 
 class _BankAccount {

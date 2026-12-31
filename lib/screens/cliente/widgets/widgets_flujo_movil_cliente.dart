@@ -188,8 +188,8 @@ class ClientMobileBottomNav extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             color: const Color(0xFF102330),
-            borderRadius: BorderRadius.circular(32),
-            border: Border.all(color: gold.withValues(alpha: .75), width: 1),
+            borderRadius: BorderRadius.circular(40),
+            border: Border.all(color: gold, width: 1.2),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: .25),

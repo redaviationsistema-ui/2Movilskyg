@@ -182,6 +182,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   bool _showTripsShortcut = false;
   bool _forceNewCheckoutAfterValidation = false;
   bool _confirmedReservationRedirectScheduled = false;
+  bool _financialConfigurationBlocked = false;
   bool _stripeCardReady = false;
   bool _stripeCardLoading = false;
   String _inlineMessage = '';
@@ -240,6 +241,11 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   void didUpdateWidget(covariant ClientPaymentScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.request, widget.request)) {
+      if (_flightRequestId(oldWidget.request) !=
+              _flightRequestId(widget.request) ||
+          _reservationId(oldWidget.request) != _reservationId(widget.request)) {
+        _financialConfigurationBlocked = false;
+      }
       _syncContractWarningVisibility();
       if (!widget.commercialAccessMode &&
           !_contractAllowsPayment(widget.request)) {
@@ -1370,6 +1376,9 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool _resolvePrimaryAction() {
     if (_submitting) return false;
+    if (!widget.commercialAccessMode && _financialConfigurationBlocked) {
+      return false;
+    }
     if (widget.commercialAccessMode && _commercialAccessAlreadyActive) {
       return true;
     }
@@ -1384,6 +1393,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   }
 
   Future<void> _handlePrimaryAction() async {
+    if (!widget.commercialAccessMode && _financialConfigurationBlocked) return;
     if (_reservationRefunded) return;
     if (!widget.commercialAccessMode && _showTripsShortcut) {
       _openTripsView();
@@ -1444,6 +1454,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   }
 
   Future<void> _submitPayment() async {
+    if (!widget.commercialAccessMode && _financialConfigurationBlocked) return;
     if (widget.commercialAccessMode) {
       if (_commercialAccessAlreadyActive) {
         widget.onPaymentComplete();
@@ -1930,6 +1941,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   Future<void> _submitReservationCheckoutLink({
     bool forceRecreate = false,
   }) async {
+    if (_financialConfigurationBlocked) return;
     if (_openingReservationCheckout) return;
 
     if (_reservationPaymentConfirmed) {
@@ -2126,10 +2138,14 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       if (!mounted) return;
       setState(() {
         _waitingForReservationCheckoutReturn = true;
-        _inlineMessage =
-            'Stripe Checkout abierto. Completa el pago y vuelve a la app; aqui validaremos el cobro antes de avanzar.';
+        _inlineMessage = payload['is_test_payment'] == true ||
+                payload['data']?['is_test_payment'] == true
+            ? 'PRUEBA STRIPE TEST: completa Checkout y vuelve a la app. El resultado se validará sin liquidar comercialmente esta reservación.'
+            : 'Stripe Checkout abierto. Completa el pago y vuelve a la app; aqui validaremos el cobro antes de avanzar.';
       });
     } on ApiException catch (error) {
+      final stripeConfigurationCode = _stripeConfigurationBlockCode(error);
+      final stripeConfigurationUnavailable = stripeConfigurationCode.isNotEmpty;
       final logScope =
           error.payload?['source'] == 'local_validation'
               ? '[Pago][PreCheckout][LocalValidation]'
@@ -2151,11 +2167,18 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       }
       setState(() {
         _clearReservationCheckoutOpeningState();
+        _financialConfigurationBlocked = stripeConfigurationUnavailable;
         _inlineMessage =
             error.isAircraftNotAvailable
                 ? 'La aeronave ya no esta disponible. Conservamos tu solicitud para que elijas otra opcion.'
+                : stripeConfigurationUnavailable
+                ? _stripeConfigurationMessage(stripeConfigurationCode)
                 : _isContractGateError(error)
                 ? 'La firma ya fue enviada. Estamos sincronizando el estado de pago; vuelve a tocar Abrir Stripe Checkout en unos segundos.'
+                : error.statusCode == null
+                ? 'No pudimos comunicarnos con el servidor para preparar el pago. No se confirmó ningún cobro; revisa tu conexión e inténtalo más tarde.'
+                : error.statusCode! >= 500
+                ? 'El servidor no pudo preparar Stripe Checkout. No se confirmó ningún cobro; inténtalo más tarde.'
                 : error.message;
       });
     } catch (error) {
@@ -2171,6 +2194,10 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   }
 
   bool _isContractGateError(ApiException error) {
+    if (_stripeConfigurationBlockCode(error).isNotEmpty) return false;
+    final code = error.payload?['code']?.toString() ?? '';
+    if (code == 'CONTRACT_NOT_COMPLETED') return true;
+
     final message =
         [
           error.message,
@@ -2183,6 +2210,56 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         message.contains('contrato') ||
         message.contains('contract') ||
         message.contains('sign');
+  }
+
+  String _stripeConfigurationBlockCode(ApiException error) {
+    const codes = <String>{
+      'STRIPE_SECRET_KEY_MODE_MISMATCH',
+      'STRIPE_PUBLISHABLE_KEY_MODE_MISMATCH',
+      'STRIPE_WEBHOOK_SECRET_MODE_MISMATCH',
+      'STRIPE_PAYMENT_MODE_INVALID',
+      'STRIPE_CONFIGURATION_UNAVAILABLE',
+      'CHARTER_TEST_PAYMENTS_DISABLED',
+      'CHARTER_LIVE_PAYMENTS_DISABLED',
+      'CHARTER_TEST_ACCOUNT_NOT_AUTHORIZED',
+      'CHARTER_TEST_CONTRACT_NOT_AUTHORIZED',
+      'CHARTER_TEST_FLIGHT_REQUEST_NOT_SYNTHETIC',
+      'CHARTER_TEST_INVENTORY_SCOPE_MISMATCH',
+      'CHARTER_TEST_SCOPE_MISMATCH',
+      'CHARTER_TEST_AUTHORIZATION_REFERENCE_MISSING',
+    };
+
+    final directCode = error.payload?['code']?.toString() ?? '';
+    if (codes.contains(directCode)) return directCode;
+
+    final blockers = error.payload?['blocking_reasons'];
+    if (blockers is List) {
+      for (final blocker in blockers) {
+        final code = blocker.toString();
+        if (codes.contains(code)) return code;
+      }
+    }
+
+    return '';
+  }
+
+  String _stripeConfigurationMessage(String code) {
+    return switch (code) {
+      'CHARTER_TEST_PAYMENTS_DISABLED' =>
+        'Los pagos de prueba no están habilitados para esta reservación. No se creó un enlace de pago; contacta a soporte.',
+      'CHARTER_LIVE_PAYMENTS_DISABLED' =>
+        'El ambiente LIVE está deshabilitado para esta reservación. No se inició ningún cobro; contacta a soporte.',
+      'CHARTER_TEST_ACCOUNT_NOT_AUTHORIZED' ||
+      'CHARTER_TEST_AUTHORIZATION_REFERENCE_MISSING' =>
+        'La cuenta no tiene autorización activa para pagos Charter TEST. No se creó un enlace de pago; contacta a soporte.',
+      'CHARTER_TEST_CONTRACT_NOT_AUTHORIZED' ||
+      'CHARTER_TEST_FLIGHT_REQUEST_NOT_SYNTHETIC' ||
+      'CHARTER_TEST_INVENTORY_SCOPE_MISMATCH' ||
+      'CHARTER_TEST_SCOPE_MISMATCH' =>
+        'La reservación no cumple el alcance sintético requerido para pagos Charter TEST. No se creó un enlace de pago; contacta a soporte.',
+      _ =>
+        'La configuración de Stripe no coincide con el ambiente financiero asignado. No se inició ningún cobro; contacta a soporte.',
+    };
   }
 
   Future<void> _validateReservationCheckoutReturn() async {
@@ -2276,7 +2353,8 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         );
 
         if (successPayload.isNotEmpty &&
-            _requestIndicatesPaymentConfirmed(successPayload)) {
+            (_requestIndicatesPaymentConfirmed(successPayload) ||
+                successPayload['test_payment_status'] == 'succeeded')) {
           break;
         }
 
@@ -2332,6 +2410,21 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       debugPrint(
         '[Pago][StripeCheckout][snapshot_actual] ${jsonEncode(currentSnapshot)}',
       );
+
+      if (currentSnapshot['test_payment_status'] == 'succeeded' ||
+          (currentSnapshot['is_test_payment'] == true &&
+              currentSnapshot['payment_status'] == 'succeeded')) {
+        if (!mounted) return;
+        setState(() {
+          _isValidatingPayment = false;
+          _showTripsShortcut = false;
+          _forceNewCheckoutAfterValidation = false;
+          _waitingForReservationCheckoutReturn = false;
+          _inlineMessage =
+              'PRUEBA STRIPE TEST COMPLETADA. Checkout y webhook respondieron correctamente; la reservación comercial sigue pendiente y no se realizó un cobro real.';
+        });
+        return;
+      }
 
       if (_requestIndicatesPaymentConfirmed(currentSnapshot)) {
         await reservationProvider.loadClientWorkspaceData(force: true);

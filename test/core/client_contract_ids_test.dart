@@ -6,6 +6,35 @@ import 'package:red_sky/core/cliente_api.dart';
 
 void main() {
   test(
+    'ensures Charter reservation through idempotent API and reads nested Laravel response',
+    () async {
+      final client = ApiClient.forTesting(
+        baseUrl: 'https://example.test',
+        httpClient: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/cliente/reservas');
+          expect(jsonDecode(request.body), {'flight_request_id': '327'});
+          expect(request.headers['X-Correlation-ID'], 'corr-327');
+          expect(request.headers['Idempotency-Key'], isNotEmpty);
+          return http.Response(
+            '{"success":true,"reservation":{"id":900121}}',
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      expect(
+        await client.ensureClientReservation(
+          flightRequestId: '327',
+          correlationId: 'corr-327',
+        ),
+        '900121',
+      );
+    },
+  );
+
+  test(
     'contract fallback always uses reservation ID, never flight request ID',
     () async {
       final paths = <String>[];
