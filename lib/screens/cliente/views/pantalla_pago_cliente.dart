@@ -2341,7 +2341,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         // authority; poll a bounded number of times for its persisted state.
         for (var attempt = 0; attempt < 3; attempt++) {
           if (!mounted || !_appIsForeground) break;
-          await reservationProvider.loadClientWorkspaceData(force: true);
+          await reservationProvider.refreshCharterWorkspaceData();
           if (_requestIndicatesPaymentConfirmed(
             _matchingRequestFromProvider(reservationProvider),
           )) {
@@ -3138,7 +3138,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       }
 
       if (_requestIndicatesPaymentConfirmed(currentSnapshot)) {
-        await reservationProvider.loadClientWorkspaceData(force: true);
+        await reservationProvider.refreshCharterWorkspaceData();
         if (!mounted) return;
         setState(() {
           _isValidatingPayment = false;

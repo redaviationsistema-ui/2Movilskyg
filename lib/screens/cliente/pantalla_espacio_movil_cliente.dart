@@ -241,15 +241,23 @@ class _ClientMobileWorkspaceScreenState
               _tripsStage = _TripsStage.contract;
             });
           },
-          onOpenTrips: () {
+          onOpenTrips: () async {
+            final reservationProvider = context.read<ReservationProvider>();
+            await reservationProvider.refreshCharterWorkspaceData();
+            if (!mounted) return;
+            final refreshedRequest = _resolveLatestRequest(
+              reservationProvider,
+              activeRequest,
+            );
             setState(() {
+              _selectedRequestId = _preferredRequestId(refreshedRequest);
               _selectedIndex = 2;
               _tripsStage = _TripsStage.list;
             });
           },
           onPaymentComplete: () async {
             final reservationProvider = context.read<ReservationProvider>();
-            await reservationProvider.loadClientWorkspaceData(force: true);
+            await reservationProvider.refreshCharterWorkspaceData();
             if (!mounted) return;
             final refreshedRequest = _resolveLatestRequest(
               reservationProvider,

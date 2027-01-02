@@ -93,8 +93,8 @@ class _ClientCharterRequestDetailScreenState
             ? ''
             : stage == 'provider_accepted'
             ? 'Aceptado por el proveedor'
-            : clientWorkflowLabelForStage(
-              stage,
+            : resolveClientWorkflowLabel(
+              request,
               fallback:
                   request['workflow_status_label']?.toString() ??
                   request['status_label']?.toString() ??

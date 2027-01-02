@@ -44,6 +44,7 @@ class ReservationProvider extends ChangeNotifier {
 
   final ApiClient _api;
   final LocalCacheService _cacheService;
+  Future<void>? _charterWorkspaceRefresh;
   final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_MX',
     symbol: 'USD ',
@@ -436,6 +437,44 @@ class ReservationProvider extends ChangeNotifier {
       );
     } finally {
       isLoadingWorkspace = false;
+      notifyListeners();
+    }
+  }
+
+  /// Refreshes Charter payment and reservation state without reloading catalogs
+  /// or aircraft inventory. Concurrent callers share the same request batch.
+  Future<void> refreshCharterWorkspaceData() {
+    final inFlight = _charterWorkspaceRefresh;
+    if (inFlight != null) return inFlight;
+
+    final refresh = _refreshCharterWorkspaceData();
+    _charterWorkspaceRefresh = refresh;
+    return refresh.whenComplete(() {
+      if (identical(_charterWorkspaceRefresh, refresh)) {
+        _charterWorkspaceRefresh = null;
+      }
+    });
+  }
+
+  Future<void> _refreshCharterWorkspaceData() async {
+    if (!_api.hasToken) return;
+    try {
+      final results = await Future.wait<dynamic>([
+        _api.getClientDashboard(),
+        _api.getClientFlightRequests(),
+        _api.getReservations(),
+      ]);
+      dashboardData = Map<String, dynamic>.from(results[0] as Map);
+      final requests = results[1] as List<Map<String, dynamic>>;
+      reservations = results[2] as List<Map<String, dynamic>>;
+      flightRequests = _mergeFlightHistoryRows([...reservations, ...requests]);
+      lastWorkspaceSyncAt = DateTime.now();
+      workspaceMessage = 'Estado de tus reservaciones actualizado.';
+    } catch (error) {
+      workspaceMessage =
+          'No fue posible actualizar el estado de la reservación.';
+      debugPrint('Charter workspace refresh failed: $error');
+    } finally {
       notifyListeners();
     }
   }
@@ -2772,6 +2811,17 @@ class ReservationProvider extends ChangeNotifier {
       'tracking_status',
       'crew_status',
       'payment_status',
+      'payment_state',
+      'payment_mode',
+      'payment_completed',
+      'test_simulation_completed',
+      'test_simulation',
+      'test_simulations',
+      'paid_amount_minor',
+      'balance_due_minor',
+      'commercial_settlement',
+      'financial_status',
+      'refund_status',
       'contract_status',
       'next_action',
       'origin',

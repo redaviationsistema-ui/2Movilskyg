@@ -1,3 +1,5 @@
+import 'charter_financial_state.dart';
+
 class ClientWorkflowDefinition {
   const ClientWorkflowDefinition({
     required this.id,
@@ -279,6 +281,10 @@ String resolveClientWorkflowLabel(
   Map<String, dynamic> request, {
   String fallback = 'Reserva solicitada',
 }) {
+  final financialState = CharterFinancialState.resolve(request);
+  if (financialState != null && financialState.overridesWorkflowLabel) {
+    return financialState.label;
+  }
   final stageId = resolveClientWorkflowStage(request);
   return clientWorkflowLabelForStage(stageId, fallback: fallback);
 }

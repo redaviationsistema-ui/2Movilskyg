@@ -997,9 +997,7 @@ class _ActivityTimeline extends StatelessWidget {
               (request) => _ActivityData(
                 date: _activityDate(request),
                 title: _activityRoute(request),
-                detail: clientWorkflowLabelForStage(
-                  resolveClientWorkflowStage(request),
-                ),
+                detail: resolveClientWorkflowLabel(request),
                 icon: Icons.flight_takeoff_rounded,
               ),
             )

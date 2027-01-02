@@ -9,6 +9,7 @@ import '../../../core/acceso_comercial_cliente.dart';
 import '../../../core/airport_name_index.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/client_workflow_status.dart';
+import '../../../core/charter_financial_state.dart';
 import '../../../core/media_utils.dart';
 import '../../../models/aeronave.dart';
 import '../../../models/aeropuerto.dart';
@@ -3175,8 +3176,8 @@ class _PremiumStatusPill extends StatelessWidget {
           Flexible(
             child: Text(
               meta.label.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              overflow: TextOverflow.visible,
               style: TextStyle(
                 color: color,
                 fontSize: compact ? 8.5 : 9,
@@ -4791,13 +4792,29 @@ class EmptyFlightsCardLegacy extends StatelessWidget {
 
 _WorkflowMeta _statusMeta(Map<String, dynamic> request) {
   final workflowId = _resolvedWorkflowStage(request);
+  final financialState = CharterFinancialState.resolve(request);
+  final financialTone = switch (financialState?.kind) {
+    CharterFinancialStateKind.testCompleted ||
+    CharterFinancialStateKind.paid ||
+    CharterFinancialStateKind.refunded => _WorkflowTone.completed,
+    CharterFinancialStateKind.processing => _WorkflowTone.searching,
+    CharterFinancialStateKind.partial ||
+    CharterFinancialStateKind.partialRefund => _WorkflowTone.pending,
+    CharterFinancialStateKind.pending || null => null,
+    CharterFinancialStateKind.failed ||
+    CharterFinancialStateKind.cancelled => _WorkflowTone.cancelled,
+  };
   return _metaFromBackendStage(
     workflowId,
-    label: _backendWorkflowLabel(request, workflowId),
+    label:
+        financialState != null && financialState.overridesWorkflowLabel
+            ? financialState.label
+            : _backendWorkflowLabel(request, workflowId),
     nextAction: _backendNextStep(request, workflowId),
     progress: _backendProgress(request, workflowId),
     toneOverride:
-        _isFinanciallyRefunded(request) ? _WorkflowTone.pending : null,
+        financialTone ??
+        (_isFinanciallyRefunded(request) ? _WorkflowTone.pending : null),
   );
 }
 
