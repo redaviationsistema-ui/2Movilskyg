@@ -984,26 +984,36 @@ class ApiClient {
   Future<Map<String, dynamic>> getClientPaymentAuthorization({
     required String reservationId,
     String flightRequestId = '',
-  }) {
+  }) async {
     final normalizedReservationId = reservationId.trim();
     if (normalizedReservationId.isEmpty) {
       throw const ApiException(
         'No existe una reservacion para validar el pago.',
       );
     }
-    return getFirstAvailable(
-      [
-        '/cliente/reservas/$normalizedReservationId/payment-authorization',
-        '/cliente/reservas/$normalizedReservationId/autorizacion-pago',
-      ],
-      authenticated: true,
-      query: {
-        'reservation_id': normalizedReservationId,
-        if (flightRequestId.trim().isNotEmpty)
-          'flight_request_id': flightRequestId.trim(),
-      },
-      fallbackStatusCodes: const {404, 405},
-    );
+    try {
+      return await getFirstAvailable(
+        [
+          '/cliente/reservas/$normalizedReservationId/payment-authorization',
+          '/cliente/reservas/$normalizedReservationId/autorizacion-pago',
+        ],
+        authenticated: true,
+        query: {
+          'reservation_id': normalizedReservationId,
+          if (flightRequestId.trim().isNotEmpty)
+            'flight_request_id': flightRequestId.trim(),
+        },
+        fallbackStatusCodes: const {404, 405},
+      );
+    } on ApiException catch (error) {
+      // A 409 can still carry authoritative terminal payment data (for
+      // example, a completed TEST simulation that disables another checkout).
+      // Preserve that payload for the UI; callers still inspect `authorized`.
+      if (error.statusCode == 409 && error.payload != null) {
+        return error.payload!;
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> getClientCharterFinancialSummary({

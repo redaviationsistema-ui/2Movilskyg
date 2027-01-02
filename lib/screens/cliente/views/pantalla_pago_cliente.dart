@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:app_links/app_links.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/acceso_comercial_cliente.dart';
+import '../../../core/charter_payment_presentation.dart';
 import '../../../core/cliente_api.dart';
 import '../../../core/payment_authorization_state.dart';
 import '../../../core/replay_guard.dart';
@@ -27,11 +29,25 @@ const String kMobileCheckoutReturnPath = '/pago';
 
 class _CharterFinancialSummaryCard extends StatelessWidget {
   const _CharterFinancialSummaryCard({
+    required this.title,
+    required this.statusLabel,
+    required this.statusColor,
+    required this.totalAmount,
     required this.rows,
+    required this.progress,
+    required this.breakdown,
+    required this.hasBreakdownMismatch,
     this.transactions = const [],
   });
 
+  final String title;
+  final String statusLabel;
+  final Color statusColor;
+  final String totalAmount;
   final Map<String, String> rows;
+  final List<(String, String, int)> progress;
+  final List<PaymentBreakdownItem> breakdown;
+  final bool hasBreakdownMismatch;
   final List<Map<String, dynamic>> transactions;
 
   @override
@@ -46,11 +62,59 @@ class _CharterFinancialSummaryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Resumen financiero oficial',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Color(0xFFF8FAFC),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 9),
+          const Text(
+            'Importe contratado',
+            style: TextStyle(color: Color(0xFF98A6B8), fontSize: 11),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            totalAmount,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Color(0xFFF8FAFC),
+              fontSize: 25,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 13),
           ...rows.entries.map(
             (entry) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -59,7 +123,10 @@ class _CharterFinancialSummaryCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       entry.key,
-                      style: const TextStyle(color: Colors.white70),
+                      style: const TextStyle(
+                        color: Color(0xFF98A6B8),
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -68,8 +135,9 @@ class _CharterFinancialSummaryCard extends StatelessWidget {
                       entry.value,
                       textAlign: TextAlign.end,
                       style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFF8FAFC),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
@@ -77,56 +145,237 @@ class _CharterFinancialSummaryCard extends StatelessWidget {
               ),
             ),
           ),
-          if (transactions.isNotEmpty) ...[
+          if (progress.isNotEmpty) ...[
             const SizedBox(height: 10),
-            const Divider(color: Colors.white24),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Historial de pagos y devoluciones',
+            const Divider(color: Color(0xFF293748)),
+            const Text(
+              'Estado de tu reservación',
+              style: TextStyle(
+                color: Color(0xFFF8FAFC),
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final item in progress)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      switch (item.$3) {
+                        2 => Icons.check_circle_rounded,
+                        1 => Icons.timelapse_rounded,
+                        _ => Icons.radio_button_unchecked_rounded,
+                      },
+                      color: switch (item.$3) {
+                        2 => const Color(0xFF69D6A0),
+                        1 => const Color(0xFFD5B66D),
+                        _ => const Color(0xFF657386),
+                      },
+                      size: 17,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        item.$1,
+                        style: const TextStyle(
+                          color: Color(0xFFDAE1EA),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      item.$2,
+                      style: const TextStyle(
+                        color: Color(0xFF98A6B8),
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (breakdown.any((item) => !item.total)) ...[
+            const Divider(color: Color(0xFF293748)),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 6),
+              collapsedIconColor: const Color(0xFFC9AA65),
+              iconColor: const Color(0xFFC9AA65),
+              title: const Text(
+                'Detalles del viaje y pago',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: Color(0xFFF8FAFC),
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-            ),
-            const SizedBox(height: 6),
-            ...transactions.map((transaction) {
-              final amountMinor = transaction['amount_minor'];
-              final currency = (transaction['currency'] ?? '').toString();
-              final amount =
-                  amountMinor is num
-                      ? '${(amountMinor / 100).toStringAsFixed(2)}${currency.isEmpty ? '' : ' $currency'}'
-                      : 'Importe no disponible';
-              final status =
-                  (transaction['status'] ?? 'Estado no disponible').toString();
-              final refund =
-                  transaction['refund'] is Map
-                      ? Map<String, dynamic>.from(transaction['refund'] as Map)
-                      : const <String, dynamic>{};
-              final refundMinor = refund['amount_minor'];
-              final refundLabel =
-                  refundMinor is num
-                      ? ' · Reembolso ${(refundMinor / 100).toStringAsFixed(2)}${currency.isEmpty ? '' : ' $currency'}'
-                      : (refund['status'] == null || refund['status'] == 'none')
-                      ? ''
-                      : ' · Reembolso ${refund['status']}';
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '$status · $amount$refundLabel',
-                    style: const TextStyle(color: Colors.white70),
+              children: [
+                for (final item in breakdown.where((item) => !item.total))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.label,
+                            style: const TextStyle(
+                              color: Color(0xFF98A6B8),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          item.value,
+                          style: const TextStyle(
+                            color: Color(0xFFF8FAFC),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                if (hasBreakdownMismatch)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 7),
+                    child: Text(
+                      'El total oficial incluye importes que no aparecen desglosados en la información disponible.',
+                      style: TextStyle(
+                        color: Color(0xFFD5B66D),
+                        fontSize: 11,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (transactions.isNotEmpty) ...[
+            const Divider(color: Color(0xFF293748)),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 4),
+              collapsedIconColor: const Color(0xFFC9AA65),
+              iconColor: const Color(0xFFC9AA65),
+              title: const Text(
+                'Historial de pagos',
+                style: TextStyle(
+                  color: Color(0xFFF8FAFC),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
                 ),
-              );
-            }),
+              ),
+              children: [
+                for (final transaction in transactions)
+                  _PaymentHistoryRow(transaction: transaction),
+              ],
+            ),
           ],
         ],
       ),
     );
   }
+}
+
+class _PaymentHistoryRow extends StatelessWidget {
+  const _PaymentHistoryRow({required this.transaction});
+  final Map<String, dynamic> transaction;
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = transaction['currency']?.toString().toUpperCase() ?? '';
+    final minor = transaction['amount_minor'];
+    final amount =
+        minor is num
+            ? _charterMoney(minor / 100, currency)
+            : 'Importe no disponible';
+    final rawStatus = (transaction['status'] ?? '').toString().toLowerCase();
+    final status = switch (rawStatus) {
+      'succeeded' || 'paid' || 'confirmed' => 'Pago confirmado',
+      'processing' || 'pending' => 'Pago en proceso',
+      'failed' || 'canceled' || 'cancelled' => 'Pago no completado',
+      'refunded' => 'Pago reembolsado',
+      'partially_refunded' => 'Reembolso parcial',
+      _ => 'Movimiento registrado',
+    };
+    final refund =
+        transaction['refund'] is Map
+            ? Map<String, dynamic>.from(transaction['refund'] as Map)
+            : const <String, dynamic>{};
+    final refundMinor = refund['amount_minor'];
+    final created = DateTime.tryParse(
+      transaction['created_at']?.toString() ?? '',
+    );
+    final date =
+        created == null ? '' : DateFormat('d MMM yyyy', 'es').format(created);
+    final method = switch ((transaction['method'] ?? '')
+        .toString()
+        .toLowerCase()) {
+      'stripe' => 'Tarjeta',
+      'manual' => 'Transferencia',
+      _ => '',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.receipt_long_outlined,
+            color: Color(0xFFC9AA65),
+            size: 17,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  status,
+                  style: const TextStyle(
+                    color: Color(0xFFF8FAFC),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  [date, method].where((value) => value.isNotEmpty).join(' · '),
+                  style: const TextStyle(
+                    color: Color(0xFF98A6B8),
+                    fontSize: 10,
+                  ),
+                ),
+                if (refundMinor is num && refundMinor > 0)
+                  Text(
+                    'Reembolso ${_charterMoney(refundMinor / 100, currency)}',
+                    style: const TextStyle(
+                      color: Color(0xFF98A6B8),
+                      fontSize: 10,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Text(
+            amount,
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              color: Color(0xFFF8FAFC),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _charterMoney(double value, String currency) {
+  final code = currency.trim().toUpperCase();
+  return '${NumberFormat.currency(locale: 'en_US', symbol: r'$', decimalDigits: 2).format(value)}${code.isEmpty ? '' : ' $code'}';
 }
 
 class ClientPaymentScreen extends StatefulWidget {
@@ -183,6 +432,9 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   bool _forceNewCheckoutAfterValidation = false;
   bool _confirmedReservationRedirectScheduled = false;
   bool _financialConfigurationBlocked = false;
+  bool _testSimulationCompleted = false;
+  String _testSimulationMode = '';
+  Map<String, dynamic> _testSimulation = const {};
   bool _stripeCardReady = false;
   bool _stripeCardLoading = false;
   String _inlineMessage = '';
@@ -199,6 +451,9 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   DateTime? _lastLightweightPaymentRefreshAt;
   PaymentAuthorizationState? _paymentAuthorizationState;
   Map<String, dynamic> _charterFinancialSummary = const {};
+  bool _isRefreshingFinancialState = false;
+  bool _reservationCheckoutCancelled = false;
+  bool _appIsForeground = true;
 
   @override
   void initState() {
@@ -278,6 +533,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appIsForeground = state == AppLifecycleState.resumed;
     if (state != AppLifecycleState.resumed) return;
     if (!widget.commercialAccessMode) {
       unawaited(_refreshSignedContractState());
@@ -417,7 +673,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             publishableKey,
           )) {
         throw const ApiException(
-          'El modo de Stripe no coincide con la clave autorizada por Laravel.',
+          'No podemos continuar con este método de pago en este momento.',
         );
       }
 
@@ -571,6 +827,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
           _isValidatingPayment = false;
           _checkoutCompleted = false;
           _showTripsShortcut = false;
+          _reservationCheckoutCancelled = true;
           _waitingForReservationCheckoutReturn = false;
           _inlineMessage =
               'Stripe Checkout fue cancelado. Puedes intentarlo de nuevo cuando quieras.';
@@ -696,7 +953,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             : widget.commercialAccessMode
             ? _commercialAccessBreakdown(accessData, widget.request)
             : _reservationPaymentBreakdown(widget.request);
-    final amount =
+    final requestAmount =
         commercialAccessActive
             ? 'Acceso activo'
             : widget.commercialAccessMode
@@ -714,6 +971,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         _requestIndicatesPaymentConfirmed(widget.request);
     final reservationPaymentPending =
         !widget.commercialAccessMode &&
+        !_testSimulationBlocksCheckout &&
         !reservationPaymentConfirmed &&
         _requestHasStripeCheckoutSession(widget.request, includeLocal: false) &&
         _requestIndicatesPaymentPending(widget.request);
@@ -722,21 +980,11 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         reservationPaymentPending &&
         _requestRequiresNewCheckoutSession(widget.request);
     final checkoutStatus =
-        commercialAccessActive
-            ? 'Acceso confirmado'
+        widget.commercialAccessMode
+            ? (commercialAccessActive ? 'Acceso confirmado' : 'Pago pendiente')
             : _waitingForReservationCheckoutReturn || _submitting
-            ? 'Validando pago con Stripe'
-            : reservationPaymentConfirmed
-            ? 'Pago confirmado'
-            : reservationCheckoutNeedsRegeneration
-            ? 'Necesita un enlace nuevo'
-            : reservationPaymentPending
-            ? 'Pago pendiente de confirmacion'
-            : _reservationRefunded
-            ? 'Pago reembolsado'
-            : _reservationContractPending
-            ? 'Firma pendiente'
-            : 'Listo para abrir enlace seguro';
+            ? 'Verificación de pago'
+            : _financialStatusLabel;
     final checkoutDescription =
         commercialAccessActive
             ? 'El backend ya confirmo tu acceso comercial. Ya puedes volver a cotizar o regresar al inicio.'
@@ -744,6 +992,8 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             ? 'Stripe ya regreso a la app. Estamos verificando el pago con el backend antes de habilitar tu acceso.'
             : reservationPaymentConfirmed
             ? 'El backend ya reflejo el pago. Tu reserva puede avanzar al siguiente paso operativo.'
+            : _testSimulationBlocksCheckout
+            ? 'La prueba de pago terminó. La reservación sigue pendiente y no se realizó un cobro comercial.'
             : reservationCheckoutNeedsRegeneration
             ? 'El checkout anterior de Stripe ya cerro o vencio. Generaremos un enlace nuevo y validaremos otra vez antes de avanzar.'
             : reservationPaymentPending
@@ -785,32 +1035,22 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             ? 'Actualiza el metodo de pago en Stripe para mantener el acceso sin interrupciones.'
             : 'Renovacion mensual protegida con Stripe Checkout.';
 
-    final ctaLabel =
+    final charterCtaLabel =
         _openingReservationCheckout
-            ? 'Abriendo Stripe Checkout...'
-            : _showTripsShortcut
-            ? 'Ir a Mis vuelos chárter'
-            : _reservationRefunded
-            ? 'Pago reembolsado'
-            : _reservationContractPending
-            ? 'Firma pendiente'
-            : _reservationCheckoutNeedsRegeneration
-            ? 'Generar nuevo enlace'
-            : _reservationPaymentConfirmed
-            ? 'Ir a Mis vuelos chárter'
-            : widget.commercialAccessMode && _submitting
-            ? 'Procesando...'
-            : _reservationCheckoutAwaitingCompletion
-            ? 'Abrir Stripe Checkout'
+            ? 'Abriendo pago seguro…'
             : _reservationRequiresValidation
-            ? 'Validando pago...'
-            : widget.commercialAccessMode && commercialAccessActive
-            ? 'Continuar a cotizar'
-            : widget.commercialAccessMode && _commercialAccessNeedsValidation
-            ? 'Verificar pago'
-            : widget.commercialAccessMode
-            ? 'Continuar con Stripe'
-            : 'Abrir Stripe Checkout';
+            ? 'Verificando pago…'
+            : _paymentPresentation.actionLabel;
+    final ctaLabel =
+        widget.commercialAccessMode
+            ? _submitting
+                ? 'Procesando…'
+                : commercialAccessActive
+                ? 'Continuar a cotizar'
+                : _commercialAccessNeedsValidation
+                ? 'Verificar pago'
+                : 'Continuar con Stripe'
+            : charterCtaLabel;
 
     if (widget.commercialAccessMode) {
       return ClientAccessPaymentView(
@@ -821,7 +1061,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         headline: commercialHeadline,
         subheadline: commercialSubheadline,
         statusCaption: commercialStatusCaption,
-        amount: amount,
+        amount: requestAmount,
         paymentBreakdown: paymentBreakdown,
         checkoutDescription: checkoutDescription,
         checkoutStatus: checkoutStatus,
@@ -857,13 +1097,22 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       showBackButton: widget.showBackButton,
       hasCustomBack: widget.onBack != null,
       onBack: _handleBack,
-      amount: amount,
+      request: widget.request,
       route: route,
       passengerCount: passengerCount,
       aircraftLabel: _paymentAircraftLabel(widget.request),
       departureLabel: _paymentDepartureLabel(widget.request),
       paymentBreakdown: paymentBreakdown,
       financialSummary: _buildCharterFinancialSummaryPanel(),
+      presentationTitle: _charterPresentationTitle,
+      presentationStatus: _financialStatusLabel,
+      presentationMessage: _paymentPresentation.message,
+      onRefreshStatus:
+          _isRefreshingFinancialState ||
+                  _isTestSimulationTerminal ||
+                  _reservationPaymentConfirmed
+              ? null
+              : () => unawaited(_refreshFinancialStateManually()),
       checkoutDescription: checkoutDescription,
       checkoutStatus: checkoutStatus,
       reservationPaymentConfirmed: reservationPaymentConfirmed,
@@ -893,7 +1142,10 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       ctaLabel: ctaLabel,
       onPrimaryAction: () => unawaited(_handlePrimaryAction()),
       isPrimaryEnabled: _resolvePrimaryAction(),
-      isLoading: _openingReservationCheckout || _isValidatingPayment,
+      isLoading:
+          _openingReservationCheckout ||
+          _isValidatingPayment ||
+          _isRefreshingFinancialState,
     );
   }
 
@@ -961,45 +1213,401 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     return '${parsed.day} ${months[parsed.month - 1]} · $hour:$minute $suffix';
   }
 
+  String? _officialCharterMoney(
+    String group,
+    String minorKey,
+    String amountKey,
+  ) {
+    final record = _asStringKeyMap(_charterFinancialSummary[group]);
+    final currency =
+        (_asStringKeyMap(_charterFinancialSummary['obligation'])['currency'] ??
+                '')
+            .toString();
+    final minor = record[minorKey];
+    if (minor is num) return _charterMoney(minor / 100, currency);
+    final raw = record[amountKey];
+    final parsed = raw == null ? null : _toAmount(raw);
+    return parsed == null ? null : _charterMoney(parsed, currency);
+  }
+
+  String get _charterFinancialCode =>
+      _charterFinancialSummary['financial_status']
+          ?.toString()
+          .trim()
+          .toLowerCase() ??
+      '';
+
+  CharterPaymentPresentation get _paymentPresentation =>
+      CharterPaymentPresentation.resolve(
+        financialStatus: _charterFinancialCode,
+        contractPending: _reservationContractPending,
+        paymentFailed:
+            _charterPaymentFailed || _reservationCheckoutNeedsRegeneration,
+        reservationCancelled: _reservationCancelled,
+        checkoutCancelled: _reservationCheckoutCancelled,
+        paymentConfirmed: _reservationPaymentConfirmed,
+        testSimulationCompleted: _isTestSimulationTerminal,
+        paymentInProgress: _isFinancialProcessing,
+        informationAvailable: !_financialStatusUnknown,
+        paymentAuthorized: _charterCanStartPayment,
+        reusableCheckoutAvailable: _reservationCheckoutAwaitingCompletion,
+        balanceLabel:
+            _officialCharterMoney(
+              'totals',
+              'contractual_balance_due_minor',
+              'contractual_balance_due',
+            ) ??
+            _amountLabel(widget.request),
+      );
+
+  String get _financialStatusLabel => _paymentPresentation.statusLabel;
+
+  String get _charterPresentationTitle => _paymentPresentation.title;
+
+  bool get _financialStatusUnknown =>
+      _charterFinancialCode == 'information_unavailable' ||
+      _charterFinancialCode == 'requires_review' ||
+      _charterFinancialCode.isEmpty ||
+      _asStringKeyMap(_charterFinancialSummary['obligation'])['amount_minor']
+          is! num ||
+      _asStringKeyMap(
+            _charterFinancialSummary['totals'],
+          )['contractual_balance_due_minor']
+          is! num;
+
+  bool get _isTestSimulationTerminal =>
+      _testSimulationMode == 'test' && _testSimulationCompleted;
+
+  bool get _isFinancialProcessing {
+    if (widget.commercialAccessMode) return false;
+    final totals = _asStringKeyMap(_charterFinancialSummary['totals']);
+    final status = _charterFinancialCode;
+    return const {
+          'processing',
+          'refund_pending',
+          'refund_processing',
+        }.contains(status) ||
+        (totals['processing_operations_count'] is num &&
+            (totals['processing_operations_count'] as num) > 0) ||
+        (totals['reconciliation_pending_minor'] is num &&
+            (totals['reconciliation_pending_minor'] as num) > 0);
+  }
+
+  bool get _reservationCancelled {
+    if (widget.commercialAccessMode) return false;
+    final reservation = _asStringKeyMap(widget.request['reservation']);
+    final status =
+        _firstTextFromMaps(
+          const [
+            'reservation_operational_status',
+            'flight_operational_status',
+            'reservation_status',
+            'booking_status',
+            'status',
+          ],
+          [_charterFinancialSummary, reservation, widget.request],
+        ).trim().toLowerCase();
+    return const {
+      'cancelled',
+      'canceled',
+      'cancelado',
+      'cancelada',
+      'rejected',
+      'rechazado',
+    }.contains(status);
+  }
+
+  bool get _charterPaymentFailed {
+    final payments = _paymentsFromRow(widget.request);
+    final rawFinancialTransactions = _charterFinancialSummary['transactions'];
+    final financialTransactions =
+        rawFinancialTransactions is List
+            ? rawFinancialTransactions
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
+            : const <Map<String, dynamic>>[];
+    final status =
+        _firstTextFromMaps(
+          const ['payment_status', 'stripe_payment_status'],
+          [widget.request, _asStringKeyMap(widget.request['reservation'])],
+        ).toLowerCase();
+    return const {
+          'failed',
+          'payment_failed',
+          'canceled',
+          'cancelled',
+        }.contains(status) ||
+        payments.any(
+          (payment) => const {
+            'failed',
+            'canceled',
+            'cancelled',
+          }.contains((payment['status'] ?? '').toString().toLowerCase()),
+        ) ||
+        financialTransactions.any(
+          (payment) => const {
+            'failed',
+            'payment_failed',
+            'canceled',
+            'cancelled',
+          }.contains((payment['status'] ?? '').toString().toLowerCase()),
+        );
+  }
+
+  bool _contractStatusIsSigned(Map<String, dynamic> contract) {
+    final status =
+        (contract['status'] ??
+                _charterFinancialSummary['contractual_status'] ??
+                '')
+            .toString()
+            .trim()
+            .toLowerCase();
+    return contract['signature_verified'] == true ||
+        const {
+          'signed',
+          'completed',
+          'contract_signed',
+          'firmado',
+          'firmada',
+        }.contains(status);
+  }
+
+  bool get _charterCanStartPayment =>
+      !widget.commercialAccessMode &&
+      !_reservationCancelled &&
+      !_reservationRefunded &&
+      !_isFinancialProcessing &&
+      !_financialStatusUnknown &&
+      !_reservationContractPending &&
+      _paymentAuthorizationState?.isAuthorized == true &&
+      _paymentAuthorizationState?.canPay == true &&
+      _paymentAuthorizationState?.blockingReasons.isEmpty == true;
+
+  Future<void> _refreshFinancialStateManually() async {
+    if (widget.commercialAccessMode || _isRefreshingFinancialState) return;
+    final reservationId = _effectiveReservationId(widget.request);
+    if (reservationId.isEmpty) {
+      setState(
+        () =>
+            _inlineMessage =
+                'No se encontró la reservación para actualizar su estado.',
+      );
+      return;
+    }
+    setState(() {
+      _isRefreshingFinancialState = true;
+      _inlineMessage = '';
+    });
+    try {
+      final summaryPayload = await ApiClient.instance
+          .getClientCharterFinancialSummary(reservationId: reservationId);
+      final summary = _asStringKeyMap(
+        summaryPayload['financial_summary'] ??
+            _asStringKeyMap(summaryPayload['data'])['financial_summary'],
+      );
+      Map<String, dynamic>? authorizationPayload;
+      try {
+        authorizationPayload = await ApiClient.instance
+            .getClientPaymentAuthorization(
+              reservationId: reservationId,
+              flightRequestId: _flightRequestId(widget.request),
+            );
+      } catch (_) {
+        authorizationPayload = null;
+      }
+      final authorization =
+          authorizationPayload == null
+              ? null
+              : PaymentAuthorizationState.fromBackend(authorizationPayload);
+      if (!mounted) return;
+      setState(() {
+        _charterFinancialSummary = summary;
+        _paymentAuthorizationState = authorization;
+        _applyTestSimulationSummary(summary);
+        if (authorizationPayload != null) {
+          _applyTestSimulationAuthorization(authorizationPayload);
+        }
+        _inlineMessage =
+            summary.isEmpty
+                ? 'No fue posible actualizar el estado. Inténtalo de nuevo.'
+                : '';
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () =>
+              _inlineMessage =
+                  'No fue posible actualizar el estado. Revisa tu conexión e inténtalo de nuevo.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isRefreshingFinancialState = false);
+    }
+  }
+
   Widget _buildCharterFinancialSummaryPanel() {
     final summary = _charterFinancialSummary;
     final obligation = _asStringKeyMap(summary['obligation']);
     final totals = _asStringKeyMap(summary['totals']);
     final contract = _asStringKeyMap(summary['contract']);
-    if (summary.isEmpty) {
-      return const _CharterFinancialSummaryCard(
-        rows: {'Estado financiero': 'Información no disponible'},
-      );
-    }
     final transactions = (summary['transactions'] is List
             ? summary['transactions'] as List
             : const [])
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .toList(growable: false);
-    final currency = (obligation['currency'] ?? '').toString();
-    String amount(dynamic value) =>
-        value == null
-            ? 'No disponible'
-            : '${value.toString()}${currency.isEmpty ? '' : ' $currency'}';
+    final currency = (obligation['currency'] ?? '').toString().toUpperCase();
+    String money(String key, String minorKey) {
+      final minor = totals[minorKey];
+      if (minor is num) return _charterMoney(minor / 100, currency);
+      final amount = totals[key];
+      final parsed = amount == null ? null : _toAmount(amount);
+      return parsed == null ? 'No disponible' : _charterMoney(parsed, currency);
+    }
+
+    final contractSigned = _contractStatusIsSigned(contract);
+    final testSimulationComplete = _isTestSimulationTerminal;
+    final simulationCurrency =
+        (_testSimulation['currency'] ?? currency).toString().toUpperCase();
+    final simulationAmountMinor = _testSimulation['amount_minor'];
+    final paymentComplete =
+        _charterFinancialCode == 'covered' || testSimulationComplete;
+    final paymentInProgress = _isFinancialProcessing;
+    final reservationStatus =
+        _firstTextFromMaps(
+          const [
+            'reservation_operational_status',
+            'flight_operational_status',
+            'operational_status',
+          ],
+          [summary],
+        ).toLowerCase();
+    final reservationBooked = const {
+      'reserved',
+      'confirmed',
+      'flight_confirmed',
+      'vuelo confirmado',
+      'reservado',
+      'reservada',
+    }.contains(reservationStatus);
+    final contractStage =
+        contractSigned
+            ? 2
+            : _reservationContractPending
+            ? 1
+            : 0;
+    final paymentStage =
+        paymentComplete
+            ? 2
+            : paymentInProgress ||
+                _charterFinancialCode == 'pending' ||
+                _charterFinancialCode == 'partially_paid'
+            ? 1
+            : 0;
+    final reservationStage =
+        reservationBooked
+            ? 2
+            : (paymentComplete || contractSigned)
+            ? 1
+            : 0;
+    final breakdown = _reservationPaymentBreakdown(widget.request);
+    final officialAmount = _toAmount(obligation['amount']);
+    final breakdownSum = breakdown
+        .where((item) => !item.total)
+        .fold<double>(
+          0,
+          (sum, item) => sum + (_displayAmount(item.value) ?? 0),
+        );
+    final hasBreakdownMismatch =
+        officialAmount != null &&
+        breakdownSum > 0 &&
+        (officialAmount - breakdownSum).abs() > .01;
     return _CharterFinancialSummaryCard(
+      title: 'Resumen del pago',
+      statusLabel: _financialStatusLabel,
+      statusColor: _financialStatusColor,
+      totalAmount:
+          obligation['amount'] == null
+              ? 'Importe no disponible'
+              : _charterMoney(_toAmount(obligation['amount']) ?? 0, currency),
       rows: {
-        'Importe contratado': amount(obligation['amount']),
-        'Total cobrado confirmado': amount(totals['confirmed_collected']),
-        'Total reembolsado': amount(totals['confirmed_refunded']),
-        'Saldo contractual': amount(totals['contractual_balance_due']),
-        'Estado financiero':
-            (summary['financial_status'] ?? 'No disponible').toString(),
-        'Estado contractual':
-            (contract['status'] ??
-                    summary['contractual_status'] ??
-                    'No disponible')
-                .toString(),
-        'Estado del vuelo':
-            (summary['operational_status'] ?? 'No disponible').toString(),
+        if (testSimulationComplete)
+          'Importe pagado en TEST':
+              simulationAmountMinor is num
+                  ? _charterMoney(
+                    simulationAmountMinor / 100,
+                    simulationCurrency,
+                  )
+                  : 'No disponible',
+        if (testSimulationComplete)
+          'Saldo de la simulación': _charterMoney(0, simulationCurrency),
+        if (!testSimulationComplete &&
+            (totals['confirmed_collected_minor'] is num ||
+                totals['confirmed_collected'] != null))
+          'Importe pagado': money(
+            'confirmed_collected',
+            'confirmed_collected_minor',
+          ),
+        if (!testSimulationComplete &&
+            (totals['contractual_balance_due_minor'] is num ||
+                totals['contractual_balance_due'] != null))
+          'Saldo pendiente': money(
+            'contractual_balance_due',
+            'contractual_balance_due_minor',
+          ),
+        if (!testSimulationComplete &&
+            ((totals['confirmed_refunded_minor'] is num &&
+                    (totals['confirmed_refunded_minor'] as num) > 0) ||
+                (totals['confirmed_refunded'] != null &&
+                    (_toAmount(totals['confirmed_refunded']) ?? 0) > 0)))
+          'Reembolso aplicado': money(
+            'confirmed_refunded',
+            'confirmed_refunded_minor',
+          ),
       },
+      progress: [
+        (
+          'Contrato',
+          contractSigned
+              ? 'Firmado'
+              : _reservationContractPending
+              ? 'Pendiente'
+              : 'Actualizando',
+          contractStage,
+        ),
+        ('Pago', _financialStatusLabel, paymentStage),
+        (
+          'Vuelo reservado',
+          reservationBooked ? 'Reservado' : 'Pendiente',
+          reservationStage,
+        ),
+      ],
+      breakdown: breakdown,
+      hasBreakdownMismatch: hasBreakdownMismatch,
       transactions: transactions,
     );
+  }
+
+  double? _displayAmount(String value) {
+    return double.tryParse(value.replaceAll(RegExp(r'[^0-9.\-]'), ''));
+  }
+
+  Color get _financialStatusColor {
+    final label = _financialStatusLabel;
+    if (label.contains('completado')) return const Color(0xFF69D6A0);
+    if (label.contains('reembolsado') ||
+        label.contains('cancelada') ||
+        label.contains('no completado')) {
+      return const Color(0xFFEF7777);
+    }
+    if (label.contains('Actualizando')) return const Color(0xFF98A6B8);
+    if (label.contains('proceso') ||
+        label.contains('pendiente') ||
+        label.contains('parcial')) {
+      return const Color(0xFFD5B66D);
+    }
+    return const Color(0xFF98A6B8);
   }
 
   Widget _buildCardPaymentPanel() {
@@ -1318,6 +1926,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool get _reservationPaymentPending =>
       !widget.commercialAccessMode &&
+      !_testSimulationBlocksCheckout &&
       !_reservationPaymentConfirmed &&
       _requestIndicatesPaymentPending(widget.request);
 
@@ -1329,6 +1938,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool get _reservationCheckoutAwaitingCompletion =>
       !widget.commercialAccessMode &&
+      !_testSimulationBlocksCheckout &&
       _reservationPaymentPending &&
       _requestHasReusableStripeCheckoutSession(widget.request) &&
       _paymentIntentId(widget.request).trim().isEmpty &&
@@ -1336,6 +1946,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
 
   bool get _reservationRequiresValidation =>
       !widget.commercialAccessMode &&
+      !_testSimulationBlocksCheckout &&
       (_isValidatingPayment ||
           (_waitingForReservationCheckoutReturn &&
               (_checkoutCompleted ||
@@ -1343,11 +1954,40 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
                   _hasReservationPaymentIntent(widget.request) ||
                   _requestIndicatesPaymentConfirmed(widget.request))));
 
-  bool get _reservationContractPending =>
-      !widget.commercialAccessMode &&
-      !_reservationPaymentConfirmed &&
-      !_isContractSigned(widget.request) &&
-      !_contractAllowsPayment(widget.request);
+  bool get _reservationContractPending {
+    if (widget.commercialAccessMode || _reservationPaymentConfirmed) {
+      return false;
+    }
+    final summaryContract = _asStringKeyMap(
+      _charterFinancialSummary['contract'],
+    );
+    if (_contractStatusIsSigned(summaryContract) ||
+        _isContractSigned(widget.request)) {
+      return false;
+    }
+    final contract = _asStringKeyMap(widget.request['contract']);
+    final status =
+        (summaryContract['status'] ??
+                _charterFinancialSummary['contractual_status'] ??
+                contract['docusign_status'] ??
+                contract['status'] ??
+                widget.request['contract_status'] ??
+                '')
+            .toString()
+            .trim()
+            .toLowerCase();
+    return const {
+      'pending',
+      'sent',
+      'created',
+      'in_progress',
+      'awaiting_signature',
+      'pending_signature',
+      'contract_pending',
+      'firma pendiente',
+      'pendiente',
+    }.contains(status);
+  }
 
   bool get _reservationRefunded {
     if (widget.commercialAccessMode) return false;
@@ -1363,6 +2003,9 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         ).trim().toLowerCase();
     return summaryStatus == 'refunded' || paymentStatus == 'refunded';
   }
+
+  bool get _testSimulationBlocksCheckout =>
+      _testSimulationCompleted && _testSimulationMode == 'test';
 
   String get _reservationContractPendingMessage =>
       'Antes de abrir Stripe Checkout necesitamos que el contrato quede completado en DocuSign. Firma el contrato y vuelve a intentarlo.';
@@ -1384,36 +2027,67 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     }
     if (widget.commercialAccessMode) return _canSubmit;
     if (_reservationRefunded) return false;
-    if (_showTripsShortcut) return true;
-    if (_reservationCheckoutNeedsRegeneration) return _canSubmit;
-    if (_reservationPaymentConfirmed) return true;
-    if (_reservationCheckoutAwaitingCompletion) return true;
+    if (_reservationCancelled) return false;
     if (_reservationRequiresValidation) return false;
-    return _canSubmit;
+    switch (_paymentPresentation.actionKind) {
+      case CharterPaymentActionKind.none:
+      case CharterPaymentActionKind.verify:
+        return false;
+      case CharterPaymentActionKind.signContract:
+        return widget.onBack != null;
+      case CharterPaymentActionKind.viewReservation:
+        return true;
+      case CharterPaymentActionKind.refresh:
+        return !_isRefreshingFinancialState;
+      case CharterPaymentActionKind.continuePayment:
+        return _reservationCheckoutAwaitingCompletion ||
+            (_reservationCheckoutCancelled && _charterCanStartPayment);
+      case CharterPaymentActionKind.pay:
+      case CharterPaymentActionKind.retryPayment:
+        return _paymentPresentation.actionEnabled &&
+            _charterCanStartPayment &&
+            _canSubmit;
+    }
   }
 
   Future<void> _handlePrimaryAction() async {
     if (!widget.commercialAccessMode && _financialConfigurationBlocked) return;
     if (_reservationRefunded) return;
-    if (!widget.commercialAccessMode && _showTripsShortcut) {
-      _openTripsView();
-      return;
+    if (!widget.commercialAccessMode) {
+      if (_reservationRequiresValidation) {
+        await _validateReservationCheckoutReturn();
+        return;
+      }
+      switch (_paymentPresentation.actionKind) {
+        case CharterPaymentActionKind.none:
+        case CharterPaymentActionKind.verify:
+          return;
+        case CharterPaymentActionKind.signContract:
+          _handleBack();
+          return;
+        case CharterPaymentActionKind.viewReservation:
+          _openTripsView();
+          return;
+        case CharterPaymentActionKind.refresh:
+          await _refreshFinancialStateManually();
+          return;
+        case CharterPaymentActionKind.continuePayment:
+          if (_reservationCheckoutAwaitingCompletion) {
+            await _openReservationExistingCheckout();
+          } else if (_charterCanStartPayment) {
+            await _submitReservationCheckoutLink(forceRecreate: true);
+          }
+          return;
+        case CharterPaymentActionKind.pay:
+        case CharterPaymentActionKind.retryPayment:
+          if (!_charterCanStartPayment) {
+            await _refreshFinancialStateManually();
+            return;
+          }
+      }
     }
     if (!widget.commercialAccessMode && _reservationCheckoutNeedsRegeneration) {
       await _submitReservationCheckoutLink(forceRecreate: true);
-      return;
-    }
-    if (!widget.commercialAccessMode && _reservationPaymentConfirmed) {
-      _openTripsView();
-      return;
-    }
-    if (!widget.commercialAccessMode &&
-        _reservationCheckoutAwaitingCompletion) {
-      await _openReservationExistingCheckout();
-      return;
-    }
-    if (!widget.commercialAccessMode && _reservationRequiresValidation) {
-      await _validateReservationCheckoutReturn();
       return;
     }
     await _submitPayment();
@@ -1499,7 +2173,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     // Card and wire flows must use the same server authorization as Checkout.
     setState(() {
       _submitting = true;
-      _inlineMessage = 'Verificando autorización financiera con Laravel...';
+      _inlineMessage = 'Verificando autorización del pago…';
     });
     try {
       final reservationId = await _ensureReservationId(
@@ -1530,7 +2204,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
           _paymentAuthorizationState = null;
           _submitting = false;
           _inlineMessage =
-              'Laravel no pudo confirmar la autorización financiera. El pago permanece bloqueado. $error';
+              'No pudimos validar la autorización del pago. No se inició ningún cobro; inténtalo de nuevo más tarde.';
         });
       }
       return;
@@ -1630,7 +2304,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
               publishableKey,
             )) {
           throw const ApiException(
-            'El modo de Stripe no coincide con la clave autorizada por Laravel.',
+            'No podemos continuar con este método de pago en este momento.',
           );
         }
 
@@ -1666,6 +2340,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         // Stripe's client result is provisional. Laravel/webhook remains the
         // authority; poll a bounded number of times for its persisted state.
         for (var attempt = 0; attempt < 3; attempt++) {
+          if (!mounted || !_appIsForeground) break;
           await reservationProvider.loadClientWorkspaceData(force: true);
           if (_requestIndicatesPaymentConfirmed(
             _matchingRequestFromProvider(reservationProvider),
@@ -1952,6 +2627,20 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       return;
     }
 
+    if (_isTestSimulationTerminal) {
+      if (mounted) {
+        setState(() {
+          _isValidatingPayment = false;
+          _waitingForReservationCheckoutReturn = false;
+          _checkoutCompleted = false;
+          _showTripsShortcut = false;
+          _inlineMessage =
+              'Pago de prueba completado. El saldo de la simulación está cubierto.';
+        });
+      }
+      return;
+    }
+
     if (_reservationCheckoutAwaitingCompletion && !forceRecreate) {
       await _openReservationExistingCheckout();
       return;
@@ -1973,6 +2662,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     setState(() {
       _submitting = true;
       _openingReservationCheckout = true;
+      _reservationCheckoutCancelled = false;
       _inlineMessage = 'Preparando link de pago...';
     });
     _scheduleReservationCheckoutOpeningTimeout();
@@ -2138,10 +2828,11 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       if (!mounted) return;
       setState(() {
         _waitingForReservationCheckoutReturn = true;
-        _inlineMessage = payload['is_test_payment'] == true ||
-                payload['data']?['is_test_payment'] == true
-            ? 'PRUEBA STRIPE TEST: completa Checkout y vuelve a la app. El resultado se validará sin liquidar comercialmente esta reservación.'
-            : 'Stripe Checkout abierto. Completa el pago y vuelve a la app; aqui validaremos el cobro antes de avanzar.';
+        _inlineMessage =
+            payload['is_test_payment'] == true ||
+                    payload['data']?['is_test_payment'] == true
+                ? 'PRUEBA STRIPE TEST: completa Checkout y vuelve a la app. El resultado se validará sin liquidar comercialmente esta reservación.'
+                : 'Stripe Checkout abierto. Completa el pago y vuelve a la app; aqui validaremos el cobro antes de avanzar.';
       });
     } on ApiException catch (error) {
       final stripeConfigurationCode = _stripeConfigurationBlockCode(error);
@@ -2305,6 +2996,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       Map<String, dynamic> refreshedMatch = const <String, dynamic>{};
       const maxAttempts = 8;
       for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        if (!mounted || !_appIsForeground) break;
         if (attempt > 0) {
           sessionId = _effectiveCheckoutSessionId(widget.request);
           reservationId = _effectiveReservationId(widget.request);
@@ -2420,9 +3112,28 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
           _showTripsShortcut = false;
           _forceNewCheckoutAfterValidation = false;
           _waitingForReservationCheckoutReturn = false;
+          _testSimulationCompleted = true;
+          _testSimulationMode = 'test';
           _inlineMessage =
-              'PRUEBA STRIPE TEST COMPLETADA. Checkout y webhook respondieron correctamente; la reservación comercial sigue pendiente y no se realizó un cobro real.';
+              'Pago de prueba completado. El saldo de la simulación está cubierto.';
         });
+        await _refreshCharterFinancialSummary();
+        try {
+          final authorization = await ApiClient.instance
+              .getClientPaymentAuthorization(
+                reservationId: reservationId,
+                flightRequestId: flightRequestId,
+              );
+          if (mounted) {
+            setState(() {
+              _paymentAuthorizationState =
+                  PaymentAuthorizationState.fromBackend(authorization);
+              _applyTestSimulationAuthorization(authorization);
+            });
+          }
+        } catch (_) {
+          // The verified checkout success payload remains terminal locally.
+        }
         return;
       }
 
@@ -2473,13 +3184,13 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         if (!mounted) return;
         setState(() {
           _isValidatingPayment = false;
-          _showTripsShortcut = !requiresNewCheckout;
+          _showTripsShortcut = false;
           _forceNewCheckoutAfterValidation = requiresNewCheckout;
           _waitingForReservationCheckoutReturn = false;
           _inlineMessage =
               requiresNewCheckout
                   ? 'El enlace anterior de Stripe ya cerro o vencio. Genera un nuevo enlace para reintentar; si Stripe ya capturo el pago, el backend lo reconciliara antes de cobrar otra vez.'
-                  : 'Seguimos validando tu pago. Puedes continuar en Tus Vuelos.';
+                  : 'Seguimos validando tu pago. No necesitas realizar otro pago.';
         });
         return;
       }
@@ -2487,23 +3198,23 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       if (!mounted) return;
       setState(() {
         _isValidatingPayment = false;
-        _showTripsShortcut = true;
+        _showTripsShortcut = false;
         _forceNewCheckoutAfterValidation = false;
         _waitingForReservationCheckoutReturn = false;
         _reservationCheckoutSessionId = '';
         _inlineMessage =
-            'Seguimos validando tu pago. Puedes continuar en Tus Vuelos.';
+            'Seguimos validando tu pago. No necesitas realizar otro pago.';
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isValidatingPayment = false;
-        _showTripsShortcut = true;
+        _showTripsShortcut = false;
         _forceNewCheckoutAfterValidation = false;
         _waitingForReservationCheckoutReturn = false;
         _reservationCheckoutSessionId = '';
         _inlineMessage =
-            'No fue posible validar automaticamente el pago: $error';
+            'No fue posible actualizar el estado del pago. Inténtalo de nuevo.';
       });
     } finally {
       if (mounted) {
@@ -2531,6 +3242,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       Map<String, dynamic>? successPayload;
       var successIndicatesActive = false;
       for (var attempt = 0; attempt < 8; attempt++) {
+        if (!mounted || !_appIsForeground) break;
         successPayload = await ApiClient.instance
             .getClientAccessPaymentSuccess(
               sessionId:
@@ -2602,7 +3314,10 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
               _asStringKeyMap(financialPayload['data'])['financial_summary'],
         );
         if (mounted && summary.isNotEmpty) {
-          setState(() => _charterFinancialSummary = summary);
+          setState(() {
+            _charterFinancialSummary = summary;
+            _applyTestSimulationSummary(summary);
+          });
         }
       } catch (_) {
         if (mounted) setState(() => _charterFinancialSummary = const {});
@@ -2617,6 +3332,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             _paymentAuthorizationState = PaymentAuthorizationState.fromBackend(
               payload,
             );
+            _applyTestSimulationAuthorization(payload);
           });
         }
       } catch (_) {
@@ -2628,6 +3344,20 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         message:
             'La reserva ya aparece como pagada y confirmada en el backend.',
       );
+      return;
+    }
+
+    if (_isTestSimulationTerminal) {
+      if (mounted) {
+        setState(() {
+          _isValidatingPayment = false;
+          _waitingForReservationCheckoutReturn = false;
+          _checkoutCompleted = false;
+          _showTripsShortcut = false;
+          _inlineMessage =
+              'Pago de prueba completado. El saldo de la simulación está cubierto.';
+        });
+      }
       return;
     }
 
@@ -2716,12 +3446,10 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
         setState(() {
           _isValidatingPayment = false;
           _checkoutCompleted = false;
-          _showTripsShortcut = true;
+          _showTripsShortcut = false;
           _waitingForReservationCheckoutReturn = false;
           _inlineMessage =
-              _reservationCheckoutAwaitingCompletion
-                  ? 'Tu reserva sigue pendiente de pago. Abre Stripe Checkout para continuar.'
-                  : 'Detectamos un pago en validacion. Vuelve a esta pantalla despues de regresar de Stripe.';
+              'Tu pago está pendiente de confirmación. No necesitas volver a pagar por ahora.';
         });
       }
     } catch (error) {
@@ -2742,11 +3470,85 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
             _asStringKeyMap(payload['data'])['financial_summary'],
       );
       if (mounted && summary.isNotEmpty) {
-        setState(() => _charterFinancialSummary = summary);
+        setState(() {
+          _charterFinancialSummary = summary;
+          _applyTestSimulationSummary(summary);
+        });
       }
     } catch (_) {
       // Keep the last server summary visible; unknown data is never rendered as zero.
     }
+  }
+
+  void _applyTestSimulationAuthorization(Map<String, dynamic> payload) {
+    final data = _asStringKeyMap(payload['data']);
+    final source = {...payload, ...data};
+    final simulation = _asStringKeyMap(source['test_simulation']);
+    _testSimulationMode =
+        source['payment_mode']?.toString().trim().toLowerCase() ?? '';
+    if (_testSimulationMode == 'test') {
+      _testSimulation = simulation;
+      final blockers =
+          source['blocking_reasons'] is List
+              ? (source['blocking_reasons'] as List)
+                  .map((item) => item.toString())
+                  .where(
+                    (item) =>
+                        item != 'CHARTER_TEST_SIMULATION_ALREADY_COMPLETED',
+                  )
+                  .toList()
+              : const <String>[];
+      final noFinancialConflict =
+          source['requires_reconciliation'] != true && blockers.isEmpty;
+      _testSimulationCompleted =
+          noFinancialConflict &&
+          (source['test_simulation_completed'] == true ||
+              (simulation['status']?.toString().toLowerCase() == 'succeeded' &&
+                  _testSimulationMatchesObligation(simulation)));
+    } else {
+      _testSimulation = const {};
+      _testSimulationCompleted = false;
+    }
+  }
+
+  void _applyTestSimulationSummary(Map<String, dynamic> summary) {
+    final simulations = summary['test_simulations'];
+    if (simulations is! List) return;
+    final successful =
+        simulations
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where(
+              (item) => item['status']?.toString().toLowerCase() == 'succeeded',
+            )
+            .toList();
+    if (_testSimulationMode == 'test' && successful.isNotEmpty) {
+      _testSimulation = successful.last;
+      _testSimulationCompleted = _testSimulationMatchesObligation(
+        _testSimulation,
+      );
+    } else if (_testSimulationMode == 'test') {
+      _testSimulation = const {};
+      _testSimulationCompleted = false;
+    }
+  }
+
+  bool _testSimulationMatchesObligation(Map<String, dynamic> simulation) {
+    final obligation = _asStringKeyMap(_charterFinancialSummary['obligation']);
+    final hasReconciliationIssue =
+        _charterFinancialSummary['reconciliation_required'] == true;
+    final amount = simulation['amount_minor'];
+    final obligationAmount = obligation['amount_minor'];
+    final currency = (simulation['currency'] ?? '').toString().toUpperCase();
+    final obligationCurrency =
+        (obligation['currency'] ?? '').toString().toUpperCase();
+    return !hasReconciliationIssue &&
+        simulation['commercial_settlement'] == false &&
+        amount is num &&
+        obligationAmount is num &&
+        amount == obligationAmount &&
+        currency.isNotEmpty &&
+        currency == obligationCurrency;
   }
 
   bool _requestHasCheckoutReturnSuccess(Map<String, dynamic> request) {
@@ -2940,6 +3742,7 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   Future<bool> _waitForCommercialAccessActivation() async {
     final auth = context.read<AuthProvider>();
     for (var attempt = 0; attempt < 5; attempt++) {
+      if (!mounted || !_appIsForeground) break;
       Map<String, dynamic>? successPayload;
       try {
         successPayload = await ApiClient.instance.getClientAccessPaymentSuccess(
@@ -3908,11 +4711,13 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
   }
 
   bool _requestIndicatesPaymentConfirmed(Map<String, dynamic> request) {
+    final financialStatus = _charterFinancialCode;
+    if (!widget.commercialAccessMode && financialStatus.isNotEmpty) {
+      return financialStatus == 'covered';
+    }
     final data = _asStringKeyMap(request['data']);
-    final contract = _asStringKeyMap(request['contract']);
     final reservation = _asStringKeyMap(request['reservation']);
     final dataReservation = _asStringKeyMap(data['reservation']);
-    final dataContract = _asStringKeyMap(data['contract']);
     final paymentOrder = _asStringKeyMap(request['payment_order']);
     final dataPaymentOrder = _asStringKeyMap(data['payment_order']);
     final payment = _asStringKeyMap(request['payment']);
@@ -3930,47 +4735,37 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
       request['payment_intent'] ?? data['payment_intent'],
     );
 
-    final status =
-        _firstTextFromMaps(
-          const [
-            'status',
-            'workflow_status',
-            'payment_status',
-            'checkout_status',
-            'booking_status',
-            'reservation_status',
-            'stripe_payment_status',
-          ],
-          [
-            request,
-            data,
-            reservation,
-            dataReservation,
-            contract,
-            dataContract,
-            paymentOrder,
-            dataPaymentOrder,
-            payment,
-            dataPayment,
-            checkoutSession,
-            dataCheckoutSession,
-          ],
-        ).toLowerCase();
+    final paymentStatusValues = [
+      request['payment_status'],
+      request['stripe_payment_status'],
+      data['payment_status'],
+      data['stripe_payment_status'],
+      reservation['payment_status'],
+      dataReservation['payment_status'],
+      paymentOrder['payment_status'],
+      paymentOrder['status'],
+      dataPaymentOrder['payment_status'],
+      dataPaymentOrder['status'],
+      payment['payment_status'],
+      payment['status'],
+      dataPayment['payment_status'],
+      dataPayment['status'],
+      checkoutSession['payment_status'],
+      dataCheckoutSession['payment_status'],
+    ].map((value) => value?.toString().trim().toLowerCase() ?? '');
 
-    if (const {
-      'payment_confirmed',
-      'paid',
-      'pagado',
-      'pagada',
-      'pago confirmado',
-      'pago aprobado',
-      'succeeded',
-      'confirmed',
-      'confirmada',
-      'confirmado',
-      'vuelo confirmado',
-      'flight_confirmed',
-    }.contains(status)) {
+    if (paymentStatusValues.any(
+      (status) => const {
+        'payment_confirmed',
+        'paid',
+        'pagado',
+        'pagada',
+        'pago confirmado',
+        'pago aprobado',
+        'succeeded',
+        'confirmed',
+      }.contains(status),
+    )) {
       return true;
     }
 
@@ -3992,21 +4787,6 @@ class _ClientPaymentScreenState extends State<ClientPaymentScreen>
     final paymentIntentStatus =
         paymentIntent['status']?.toString().trim().toLowerCase() ?? '';
     if (const {'succeeded', 'paid'}.contains(paymentIntentStatus)) {
-      return true;
-    }
-
-    final bookingStatus =
-        _firstTextFromMaps(
-          const ['booking_status', 'reservation_status', 'status'],
-          [request, data, reservation, dataReservation],
-        ).toLowerCase();
-    if (const {
-      'confirmed',
-      'confirmada',
-      'confirmado',
-      'flight_confirmed',
-      'vuelo confirmado',
-    }.contains(bookingStatus)) {
       return true;
     }
 

@@ -89,6 +89,44 @@ void main() {
       );
     });
 
+    test(
+      'returns authoritative payment state carried by a 409 response',
+      () async {
+        final client = ApiClient.forTesting(
+          baseUrl: 'https://example.com',
+          httpClient: MockClient((request) async {
+            return http.Response(
+              jsonEncode({
+                'authorized': false,
+                'can_pay': false,
+                'payment_mode': 'test',
+                'payment_state': 'test_simulation_completed',
+                'payment_completed': true,
+                'test_simulation_completed': true,
+                'test_simulation': {
+                  'status': 'succeeded',
+                  'amount_minor': 868286,
+                  'currency': 'USD',
+                  'commercial_settlement': false,
+                },
+              }),
+              409,
+              headers: {'content-type': 'application/json'},
+            );
+          }),
+        );
+
+        final payload = await client.getClientPaymentAuthorization(
+          reservationId: '115',
+        );
+
+        expect(payload['authorized'], isFalse);
+        expect(payload['payment_completed'], isTrue);
+        expect(payload['payment_state'], 'test_simulation_completed');
+        expect(payload['test_simulation']['amount_minor'], 868286);
+      },
+    );
+
     test('does not swallow non-retriable GET errors', () async {
       final client = ApiClient.forTesting(
         baseUrl: 'https://example.com',

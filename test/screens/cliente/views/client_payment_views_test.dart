@@ -80,7 +80,7 @@ void main() {
             showBackButton: true,
             hasCustomBack: false,
             onBack: () {},
-            amount: 'USD \$15990.00',
+            request: const <String, dynamic>{},
             route: 'Toluca -> Monterrey',
             passengerCount: '1',
             aircraftLabel: 'Learjet 45',
@@ -129,6 +129,272 @@ void main() {
       await tester.pump();
 
       expect(primaryTapped, isTrue);
+    });
+
+    testWidgets(
+      'shows both round trip segments with their own dates and times',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ClientFlightPaymentView(
+              showBackButton: false,
+              hasCustomBack: false,
+              onBack: () {},
+              request: {
+                'trip_type': 'round_trip',
+                'passengers': 5,
+                'legs': [
+                  {
+                    'origin_icao': 'MMTO',
+                    'origin_city': 'Toluca',
+                    'destination_icao': 'MMTY',
+                    'destination_city': 'Monterrey',
+                    'departure_datetime': '2026-12-31T09:30:00',
+                  },
+                  {
+                    'origin_icao': 'MMTY',
+                    'origin_city': 'Monterrey',
+                    'destination_icao': 'MMTO',
+                    'destination_city': 'Toluca',
+                    'departure_datetime': '2027-01-02T17:15:00',
+                  },
+                ],
+              },
+              route: 'Toluca -> Monterrey',
+              passengerCount: '5',
+              aircraftLabel: 'Learjet 45',
+              departureLabel: '31 dic 2026',
+              paymentBreakdown: const [],
+              checkoutDescription: '',
+              checkoutStatus: 'Pago pendiente',
+              reservationPaymentConfirmed: false,
+              waitingForReservationCheckoutReturn: false,
+              submitting: false,
+              paymentMethod: 'link',
+              inlineMessage: '',
+              messageColor: Colors.amber,
+              emailController: controller,
+              cardPaymentPanel: const SizedBox.shrink(),
+              linkPaymentPanel: const SizedBox.shrink(),
+              onSelectCard: () {},
+              onSelectLink: () {},
+              showTripsShortcut: false,
+              onOpenTrips: () {},
+              ctaLabel: 'Actualizar información',
+              onPrimaryAction: () {},
+              isPrimaryEnabled: true,
+              isLoading: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Viaje redondo'), findsOneWidget);
+        expect(find.text('Vuelo de ida'), findsOneWidget);
+        expect(find.text('Vuelo de regreso'), findsOneWidget);
+        expect(find.textContaining('31 dic 2026'), findsOneWidget);
+        expect(find.textContaining('2 ene 2027'), findsOneWidget);
+        expect(find.textContaining('17:15'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'expands five ordered destinations and skips repositioning legs',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        Map<String, dynamic> leg(int n) => {
+          'origin_icao': 'M${n}TO',
+          'origin_city': 'Ciudad $n',
+          'destination_icao': 'M${n + 1}PR',
+          'destination_city': 'Ciudad ${n + 1}',
+          'departure_datetime':
+              '2027-01-${(n + 1).toString().padLeft(2, '0')}T10:00:00',
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ClientFlightPaymentView(
+              showBackButton: false,
+              hasCustomBack: false,
+              onBack: () {},
+              request: {
+                'trip_type': 'multi_leg',
+                'legs': [
+                  leg(0),
+                  {
+                    'origin_icao': 'MMTO',
+                    'destination_icao': 'MMTO',
+                    'is_repositioning': true,
+                  },
+                  leg(1),
+                  leg(2),
+                  leg(3),
+                  leg(4),
+                ],
+              },
+              route: 'Itinerario multidestino',
+              passengerCount: '4',
+              aircraftLabel: 'Jet privado',
+              departureLabel: '1 ene 2027',
+              paymentBreakdown: const [],
+              checkoutDescription: '',
+              checkoutStatus: 'Pago pendiente',
+              reservationPaymentConfirmed: false,
+              waitingForReservationCheckoutReturn: false,
+              submitting: false,
+              paymentMethod: 'link',
+              inlineMessage: '',
+              messageColor: Colors.amber,
+              emailController: controller,
+              cardPaymentPanel: const SizedBox.shrink(),
+              linkPaymentPanel: const SizedBox.shrink(),
+              onSelectCard: () {},
+              onSelectLink: () {},
+              showTripsShortcut: false,
+              onOpenTrips: () {},
+              ctaLabel: 'Actualizar información',
+              onPrimaryAction: () {},
+              isPrimaryEnabled: true,
+              isLoading: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tramo 1'), findsOneWidget);
+        expect(find.text('Tramo 2'), findsOneWidget);
+        expect(find.text('Tramo 3'), findsNothing);
+        final expand = find.text('Ver itinerario completo');
+        await tester.ensureVisible(expand);
+        await tester.tap(expand);
+        await tester.pumpAndSettle();
+        for (var n = 1; n <= 5; n++) {
+          expect(find.text('Tramo $n'), findsOneWidget);
+        }
+        expect(find.text('MMTO'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('shows all three multi city segments after expansion', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      Map<String, dynamic> leg(String from, String to, String date) => {
+        'origin_icao': from,
+        'origin_city': from == 'MMTO' ? 'Toluca' : 'Monterrey',
+        'destination_icao': to,
+        'destination_city': to == 'MMTO' ? 'Toluca' : 'Monterrey',
+        'departure_datetime': date,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ClientFlightPaymentView(
+            showBackButton: false,
+            hasCustomBack: false,
+            onBack: () {},
+            request: {
+              'trip_type': 'multi_leg',
+              'legs': [
+                leg('MMTO', 'MMTY', '2026-12-31T08:00:00'),
+                leg('MMTY', 'MMPR', '2027-01-01T12:30:00'),
+                leg('MMPR', 'MMTO', '2027-01-03T19:15:00'),
+              ],
+            },
+            route: 'Toluca -> Monterrey -> Puerto Vallarta',
+            passengerCount: '3',
+            aircraftLabel: 'Citation CJ3',
+            departureLabel: '31 dic 2026',
+            paymentBreakdown: const [],
+            checkoutDescription: '',
+            checkoutStatus: 'Pago pendiente',
+            reservationPaymentConfirmed: false,
+            waitingForReservationCheckoutReturn: false,
+            submitting: false,
+            paymentMethod: 'link',
+            inlineMessage: '',
+            messageColor: Colors.amber,
+            emailController: controller,
+            cardPaymentPanel: const SizedBox.shrink(),
+            linkPaymentPanel: const SizedBox.shrink(),
+            onSelectCard: () {},
+            onSelectLink: () {},
+            showTripsShortcut: false,
+            onOpenTrips: () {},
+            ctaLabel: 'Actualizar información',
+            onPrimaryAction: () {},
+            isPrimaryEnabled: true,
+            isLoading: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tramo 1'), findsOneWidget);
+      expect(find.text('Tramo 2'), findsOneWidget);
+      expect(find.text('Tramo 3'), findsNothing);
+      final expand = find.text('Ver itinerario completo');
+      await tester.ensureVisible(expand);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(find.text('Tramo 3'), findsOneWidget);
+      expect(find.textContaining('3 ene 2027'), findsOneWidget);
+      expect(find.text('Llegada'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keeps the fixed payment action usable at a narrow width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ClientFlightPaymentView(
+            showBackButton: false,
+            hasCustomBack: false,
+            onBack: () {},
+            request: const {},
+            route: 'Toluca -> Monterrey',
+            passengerCount: '5',
+            aircraftLabel: 'Learjet 45',
+            departureLabel: '19 ene 2027 12:00',
+            paymentBreakdown: const [],
+            checkoutDescription: '',
+            checkoutStatus: 'Pago pendiente',
+            reservationPaymentConfirmed: false,
+            waitingForReservationCheckoutReturn: false,
+            submitting: false,
+            paymentMethod: 'link',
+            inlineMessage: '',
+            messageColor: Colors.amber,
+            emailController: controller,
+            cardPaymentPanel: const SizedBox.shrink(),
+            linkPaymentPanel: const SizedBox.shrink(),
+            onSelectCard: () {},
+            onSelectLink: () {},
+            showTripsShortcut: false,
+            onOpenTrips: () {},
+            ctaLabel: 'Pagar · \$8,682.86 USD',
+            onPrimaryAction: () {},
+            isPrimaryEnabled: true,
+            isLoading: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pagar · \$8,682.86 USD'), findsOneWidget);
+      final layoutError = tester.takeException();
+      expect(layoutError, isNull, reason: layoutError?.toString());
     });
   });
 }

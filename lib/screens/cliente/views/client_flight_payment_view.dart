@@ -10,7 +10,7 @@ class ClientFlightPaymentView extends StatelessWidget {
     required this.showBackButton,
     required this.hasCustomBack,
     required this.onBack,
-    required this.amount,
+    required this.request,
     required this.route,
     required this.passengerCount,
     required this.aircraftLabel,
@@ -36,12 +36,16 @@ class ClientFlightPaymentView extends StatelessWidget {
     required this.onPrimaryAction,
     required this.isPrimaryEnabled,
     required this.isLoading,
+    this.presentationTitle = 'Pago seguro',
+    this.presentationStatus = 'Actualizando estado',
+    this.presentationMessage = '',
+    this.onRefreshStatus,
   });
 
   final bool showBackButton;
   final bool hasCustomBack;
   final VoidCallback onBack;
-  final String amount;
+  final Map<String, dynamic> request;
   final String route;
   final String passengerCount;
   final String aircraftLabel;
@@ -67,6 +71,10 @@ class ClientFlightPaymentView extends StatelessWidget {
   final VoidCallback? onPrimaryAction;
   final bool isPrimaryEnabled;
   final bool isLoading;
+  final String presentationTitle;
+  final String presentationStatus;
+  final String presentationMessage;
+  final VoidCallback? onRefreshStatus;
 
   static const _background = Color(0xFF07111D);
 
@@ -78,7 +86,6 @@ class ClientFlightPaymentView extends StatelessWidget {
     return Scaffold(
       backgroundColor: _background,
       bottomNavigationBar: _PremiumPaymentFooter(
-        amount: amount,
         ctaLabel: ctaLabel,
         enabled: isPrimaryEnabled,
         loading: isLoading,
@@ -95,10 +102,10 @@ class ClientFlightPaymentView extends StatelessWidget {
                 child: _PaymentHeader(
                   showBack: showBackButton || hasCustomBack,
                   onBack: onBack,
-                  route: route,
-                  passengerLabel: passengerLabel,
-                  departureLabel: departureLabel,
-                  confirmed: reservationPaymentConfirmed,
+                  title: presentationTitle,
+                  status: presentationStatus,
+                  message: presentationMessage,
+                  onRefresh: onRefreshStatus,
                 ),
               ),
             ),
@@ -106,38 +113,26 @@ class ClientFlightPaymentView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  _PremiumPaymentHero(
-                    amount: amount,
+                  _CharterTripSummaryCard(
+                    request: request,
                     route: route,
                     aircraftLabel: aircraftLabel,
                     passengerLabel: passengerLabel,
+                    departureLabel: departureLabel,
                   ),
-                  const SizedBox(height: 20),
-                  _PaymentBreakdownList(items: paymentBreakdown, total: amount),
                   const SizedBox(height: 20),
                   financialSummary,
                   const SizedBox(height: 20),
-                  _ReservationSummary(
-                    passengerLabel: passengerLabel,
-                    aircraftLabel: aircraftLabel,
-                  ),
-                  const SizedBox(height: 20),
                   _StripeSecurityCard(
-                    status: checkoutStatus,
                     confirmed: reservationPaymentConfirmed,
                     busy: waitingForReservationCheckoutReturn || submitting,
                   ),
                   const SizedBox(height: 16),
                   _ContactInformationRow(
                     controller: emailController,
-                    showTripsShortcut:
-                        reservationPaymentConfirmed || showTripsShortcut,
+                    showTripsShortcut: showTripsShortcut,
                     onOpenTrips: onOpenTrips,
                   ),
-                  const SizedBox(height: 16),
-                  const _StripeMethodRow(),
-                  const SizedBox(height: 16),
-                  const _PaymentBenefits(),
                   if (inlineMessage.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     _PaymentInlineMessage(
@@ -159,23 +154,32 @@ class _PaymentHeader extends StatelessWidget {
   const _PaymentHeader({
     required this.showBack,
     required this.onBack,
-    required this.route,
-    required this.passengerLabel,
-    required this.departureLabel,
-    required this.confirmed,
+    required this.title,
+    required this.status,
+    required this.message,
+    required this.onRefresh,
   });
 
   final bool showBack;
   final VoidCallback onBack;
-  final String route;
-  final String passengerLabel;
-  final String departureLabel;
-  final bool confirmed;
+  final String title;
+  final String status;
+  final String message;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
+    final normalizedStatus = status.toLowerCase();
     final badgeColor =
-        confirmed ? const Color(0xFF30D158) : const Color(0xFFD7B05C);
+        normalizedStatus.contains('completado') ||
+                normalizedStatus.contains('confirmado')
+            ? const Color(0xFF69D6A0)
+            : normalizedStatus.contains('no completado') ||
+                normalizedStatus.contains('cancelado')
+            ? const Color(0xFFEF7777)
+            : normalizedStatus.contains('actualizando')
+            ? const Color(0xFF98A6B8)
+            : const Color(0xFFD5B66D);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -204,9 +208,9 @@ class _PaymentHeader extends StatelessWidget {
               ),
               const SizedBox(width: 12),
             ],
-            const Expanded(
+            Expanded(
               child: Text(
-                'Pago seguro',
+                title,
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 27,
@@ -221,23 +225,19 @@ class _PaymentHeader extends StatelessWidget {
               decoration: BoxDecoration(
                 color: badgeColor.withValues(alpha: .09),
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: badgeColor.withValues(alpha: .34),
-                ),
+                border: Border.all(color: badgeColor.withValues(alpha: .34)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    confirmed
-                        ? Icons.check_circle_rounded
-                        : Icons.verified_user_outlined,
+                    Icons.verified_user_outlined,
                     color: badgeColor,
                     size: 15,
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    confirmed ? 'Pago verificado' : 'Pago con Stripe',
+                    status,
                     style: TextStyle(
                       color: badgeColor,
                       fontSize: 9.5,
@@ -249,388 +249,725 @@ class _PaymentHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
-        Text(
-          route.replaceAll('->', '→'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Color(0xFFD8B15D),
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
+        if (message.isNotEmpty) ...[
+          const SizedBox(height: 9),
+          Text(
+            message,
+            style: const TextStyle(color: Color(0xFF98A6B8), fontSize: 12),
           ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Flexible(
-              child: Text(
-                passengerLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: .62),
-                  fontSize: 11.5,
-                ),
+        ],
+        if (onRefresh != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Actualizar información'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFC9AA65),
+                visualDensity: VisualDensity.compact,
               ),
             ),
-            Container(
-              width: 3,
-              height: 3,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: .4),
-              ),
-            ),
-            Flexible(
-              flex: 2,
-              child: Text(
-                departureLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: .62),
-                  fontSize: 11.5,
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
       ],
     );
   }
 }
 
-class _PremiumPaymentHero extends StatelessWidget {
-  const _PremiumPaymentHero({
-    required this.amount,
+class _CharterTripSummaryCard extends StatefulWidget {
+  const _CharterTripSummaryCard({
+    required this.request,
     required this.route,
     required this.aircraftLabel,
     required this.passengerLabel,
+    required this.departureLabel,
   });
 
-  final String amount;
+  final Map<String, dynamic> request;
   final String route;
   final String aircraftLabel;
   final String passengerLabel;
+  final String departureLabel;
+
+  @override
+  State<_CharterTripSummaryCard> createState() =>
+      _CharterTripSummaryCardState();
+}
+
+class _CharterTripSummaryCardState extends State<_CharterTripSummaryCard> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: .97, end: 1),
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.easeOutBack,
-      builder: (_, value, child) => Transform.scale(scale: value, child: child),
-      child: Container(
-        height: 220,
-        decoration: BoxDecoration(
-          color: const Color(0xFF101C2D),
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(color: Colors.white.withValues(alpha: .09)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: 160,
-              child: Image.asset(
-                'assets/login/image.jpg',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF101C2D),
-                    Color(0xF0101C2D),
-                    Color(0x70101C2D),
-                  ],
-                  stops: [0, .58, 1],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'TOTAL A PAGAR',
-                    style: TextStyle(
-                      color: Color(0xFFD8B15D),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
+    final itinerary = _PaymentItinerary.fromRequest(widget.request);
+    final requestData = _paymentAsMap(widget.request['data']);
+    final reservation = _paymentAsMap(widget.request['reservation']);
+    final visible =
+        itinerary.segments.length > 2 && !_expanded
+            ? itinerary.segments.take(2).toList()
+            : itinerary.segments;
+    final passengers = _paymentFirst(
+      [widget.request, requestData, reservation],
+      const ['passengers', 'passenger_count', 'pax'],
+    );
+    final imageUrl = _paymentFirst(
+      [
+        widget.request,
+        requestData,
+        reservation,
+        _paymentAsMap(widget.request['aircraft']),
+        _paymentAsMap(widget.request['aircraft_snapshot']),
+      ],
+      const ['aircraft_image_url', 'image_url', 'imageUrl', 'photo_url'],
+    );
+    final aircraft =
+        itinerary.aircraft.isNotEmpty
+            ? itinerary.aircraft
+            : widget.aircraftLabel;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF131F2F),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF293748)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 100,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                imageUrl.isEmpty
+                    ? Image.asset(
+                      'assets/login/image.jpg',
+                      fit: BoxFit.cover,
+                      alignment: Alignment.centerRight,
+                    )
+                    : Image.network(
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.centerRight,
+                      errorBuilder:
+                          (_, _, _) => Image.asset(
+                            'assets/login/image.jpg',
+                            fit: BoxFit.cover,
+                            alignment: Alignment.centerRight,
+                          ),
+                    ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Color(0xFF131F2F),
+                        Color(0xE6131F2F),
+                        Color(0x66131F2F),
+                      ],
+                      stops: [0, .62, 1],
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
                     ),
                   ),
-                  const SizedBox(height: 9),
-                  SizedBox(
-                    width: 265,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        amount,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 40,
-                          height: 1,
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'VUELO CHÁRTER',
+                        style: TextStyle(
+                          color: Color(0xFFC9AA65),
+                          fontSize: 10,
+                          letterSpacing: 1,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: -1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      const Text(
+                        'Tu viaje privado',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Color(0xFFF8FAFC),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        itinerary.label,
+                        style: const TextStyle(
+                          color: Color(0xFFC9AA65),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
+                    if (aircraft.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          aircraft,
+                          textAlign: TextAlign.end,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF98A6B8),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (var index = 0; index < visible.length; index++) ...[
+                  if (index > 0) const SizedBox(height: 7),
+                  _PaymentSegmentTile(
+                    segment: visible[index],
+                    number: index + 1,
+                    mode: itinerary.mode,
+                    passengerLabel:
+                        passengers.isEmpty
+                            ? widget.passengerLabel
+                            : '$passengers ${passengers == '1' ? 'pasajero' : 'pasajeros'}',
+                    fallbackAircraft: aircraft,
                   ),
-                  const Spacer(),
+                ],
+                if (itinerary.segments.isEmpty) ...[
                   Text(
-                    route.replaceAll('->', '→'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    widget.route.replaceAll('->', '→'),
                     style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFF8FAFC),
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 5),
-                  SizedBox(
-                    width: 230,
-                    child: Text(
-                      '$aircraftLabel  •  $passengerLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: .65),
-                        fontSize: 11,
-                      ),
+                  Text(
+                    widget.departureLabel,
+                    style: const TextStyle(
+                      color: Color(0xFF98A6B8),
+                      fontSize: 12,
                     ),
                   ),
                 ],
+                if (itinerary.segments.length > 2)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _expanded = !_expanded),
+                      icon: Icon(
+                        _expanded
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _expanded ? 'Mostrar menos' : 'Ver itinerario completo',
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFC9AA65),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaymentSegmentTile extends StatelessWidget {
+  const _PaymentSegmentTile({
+    required this.segment,
+    required this.number,
+    required this.mode,
+    required this.passengerLabel,
+    required this.fallbackAircraft,
+  });
+
+  final _PaymentItinerarySegment segment;
+  final int number;
+  final String mode;
+  final String passengerLabel;
+  final String fallbackAircraft;
+
+  @override
+  Widget build(BuildContext context) {
+    final heading =
+        mode == 'round_trip'
+            ? (number == 1 ? 'Vuelo de ida' : 'Vuelo de regreso')
+            : mode == 'one_way'
+            ? 'Vuelo sencillo'
+            : 'Tramo $number';
+    final origin =
+        segment.originCode.isNotEmpty ? segment.originCode : segment.originCity;
+    final destination =
+        segment.destinationCode.isNotEmpty
+            ? segment.destinationCode
+            : segment.destinationCity;
+    final route = [
+      origin,
+      destination,
+    ].where((item) => item.isNotEmpty).join('  →  ');
+    final cities = [
+      segment.originCity,
+      segment.destinationCity,
+    ].where((item) => item.isNotEmpty).join('  ·  ');
+    final dateTime = [
+      segment.date,
+      segment.time,
+    ].where((item) => item.isNotEmpty).join(' · ');
+    final aircraft =
+        segment.aircraft.isNotEmpty ? segment.aircraft : fallbackAircraft;
+    final passengers =
+        segment.passengers.isNotEmpty
+            ? '${segment.passengers} ${segment.passengers == '1' ? 'pasajero' : 'pasajeros'}'
+            : passengerLabel;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF182637),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            heading,
+            style: const TextStyle(
+              color: Color(0xFFF8FAFC),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (route.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              route,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFF8FAFC),
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PaymentBreakdownList extends StatelessWidget {
-  const _PaymentBreakdownList({required this.items, required this.total});
-
-  final List<PaymentBreakdownItem> items;
-  final String total;
-
-  @override
-  Widget build(BuildContext context) {
-    final details = items.where((item) => !item.total).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Desglose',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 15),
-        if (details.isEmpty)
-          _BreakdownRow(label: 'Costo del vuelo', value: total)
-        else
-          for (final item in details)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _BreakdownRow(label: item.label, value: item.value),
+          if (cities.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              cities,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF98A6B8), fontSize: 11),
             ),
-        Container(
-          height: 1,
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          color: Colors.white.withValues(alpha: .09),
-        ),
-        const SizedBox(height: 12),
-        _BreakdownRow(label: 'TOTAL', value: total, emphasized: true),
-      ],
-    );
-  }
-}
-
-class _BreakdownRow extends StatelessWidget {
-  const _BreakdownRow({
-    required this.label,
-    required this.value,
-    this.emphasized = false,
-  });
-
-  final String label;
-  final String value;
-  final bool emphasized;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              color:
-                  emphasized
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: .66),
-              fontSize: emphasized ? 14 : 13,
-              fontWeight: emphasized ? FontWeight.w800 : FontWeight.w500,
+          ],
+          if (dateTime.isNotEmpty ||
+              aircraft.isNotEmpty ||
+              passengers.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              [
+                dateTime,
+                if (aircraft.isNotEmpty) aircraft,
+                if (passengers.isNotEmpty) passengers,
+              ].join('  ·  '),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF98A6B8), fontSize: 10.5),
             ),
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            color: emphasized ? const Color(0xFFD8B15D) : Colors.white,
-            fontSize: emphasized ? 18 : 14,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ReservationSummary extends StatelessWidget {
-  const _ReservationSummary({
-    required this.passengerLabel,
-    required this.aircraftLabel,
-  });
-
-  final String passengerLabel;
-  final String aircraftLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 18),
-      decoration: BoxDecoration(
-        color: const Color(0xFF101C2D),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _SummaryColumn(
-              icon: Icons.person_outline_rounded,
-              label: passengerLabel,
+          ],
+          if (segment.arrivalTime.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              'Llegada ${segment.arrivalTime}',
+              style: const TextStyle(color: Color(0xFF98A6B8), fontSize: 10.5),
             ),
-          ),
-          _VerticalDivider(),
-          Expanded(
-            child: _SummaryColumn(
-              icon: Icons.flight_rounded,
-              label: aircraftLabel,
-            ),
-          ),
-          _VerticalDivider(),
-          const Expanded(
-            child: _SummaryColumn(
-              icon: Icons.credit_card_rounded,
-              label: 'Stripe Checkout',
-            ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _SummaryColumn extends StatelessWidget {
-  const _SummaryColumn({required this.icon, required this.label});
+class _PaymentItinerarySegment {
+  const _PaymentItinerarySegment({
+    this.originCode = '',
+    this.originCity = '',
+    this.destinationCode = '',
+    this.destinationCity = '',
+    this.date = '',
+    this.time = '',
+    this.arrivalTime = '',
+    this.aircraft = '',
+    this.passengers = '',
+  });
+  final String originCode;
+  final String originCity;
+  final String destinationCode;
+  final String destinationCity;
+  final String date;
+  final String time;
+  final String arrivalTime;
+  final String aircraft;
+  final String passengers;
+  String get identity =>
+      '$originCode|$originCity|$destinationCode|$destinationCity|$date|$time'
+          .toLowerCase();
 
-  final IconData icon;
-  final String label;
+  _PaymentItinerarySegment reversed({
+    required String date,
+    required String time,
+    required String aircraft,
+  }) => _PaymentItinerarySegment(
+    originCode: destinationCode,
+    originCity: destinationCity,
+    destinationCode: originCode,
+    destinationCity: originCity,
+    date: date,
+    time: time,
+    aircraft: aircraft,
+    passengers: passengers,
+  );
 
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Column(
-        children: [
-          Icon(icon, color: const Color(0xFFD8B15D), size: 22),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10.5,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
+  factory _PaymentItinerarySegment.fromMap(Map<String, dynamic> map) {
+    String value(List<String> keys) => _paymentFirst([map], keys);
+    (String, String) airport(String prefix) {
+      final airportMap = _paymentAsMap(map['${prefix}_airport'] ?? map[prefix]);
+      final code = value([
+        '${prefix}_icao',
+        '${prefix}_icao_code',
+        '${prefix}_airport_icao',
+        '${prefix}_airport_code',
+        '${prefix}_code',
+      ]);
+      final city = value(['${prefix}_city', '${prefix}_airport_city']);
+      final raw = map[prefix];
+      final airportCode =
+          code.isNotEmpty
+              ? code
+              : _paymentFirst(
+                [airportMap],
+                const ['icao_code', 'icao', 'code'],
+              );
+      final airportCity =
+          city.isNotEmpty
+              ? city
+              : _paymentFirst([airportMap], const ['city', 'name', 'location']);
+      if (raw is String && RegExp(r'^[A-Za-z0-9]{3,4}$').hasMatch(raw.trim())) {
+        return (airportCode.isEmpty ? raw.trim() : airportCode, airportCity);
+      }
+      return (
+        airportCode,
+        airportCity.isNotEmpty
+            ? airportCity
+            : raw is String
+            ? raw.trim()
+            : '',
+      );
+    }
+
+    final origin = airport('origin');
+    final destination = airport('destination');
+    final rawDateTime = value([
+      'departure_datetime',
+      'departure_at',
+      'start_datetime',
+      'date',
+    ]);
+    final parsed = _paymentSplitDateTime(rawDateTime);
+    final time =
+        parsed.$2.isNotEmpty
+            ? parsed.$2
+            : value(['departure_time', 'time', 'start_time']);
+    final arrivalRaw = value([
+      'arrival_datetime',
+      'arrival_at',
+      'estimated_arrival_datetime',
+    ]);
+    final arrival = _paymentSplitDateTime(arrivalRaw);
+    return _PaymentItinerarySegment(
+      originCode: origin.$1,
+      originCity: origin.$2,
+      destinationCode: destination.$1,
+      destinationCity: destination.$2,
+      date: parsed.$1,
+      time: time,
+      arrivalTime:
+          arrival.$2.isNotEmpty
+              ? arrival.$2
+              : value(['arrival_time', 'estimated_arrival_time']),
+      aircraft: value([
+        'aircraft_name',
+        'aircraft_model',
+        'assigned_aircraft_model',
+        'aircraft_type',
+      ]),
+      passengers: value(['passengers', 'passenger_count', 'pax']),
     );
   }
 }
 
-class _VerticalDivider extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 48,
-      color: Colors.white.withValues(alpha: .08),
+class _PaymentItinerary {
+  const _PaymentItinerary(this.segments, this.mode, this.aircraft);
+  final List<_PaymentItinerarySegment> segments;
+  final String mode;
+  final String aircraft;
+  String get label => switch (mode) {
+    'round_trip' => 'Viaje redondo',
+    'multi_leg' => 'Vuelo multidestino',
+    _ => 'Vuelo sencillo',
+  };
+
+  factory _PaymentItinerary.fromRequest(Map<String, dynamic> request) {
+    final data = _paymentAsMap(request['data']);
+    final reservation = _paymentAsMap(request['reservation']);
+    final dataReservation = _paymentAsMap(data['reservation']);
+    final flightRequest = _paymentAsMap(request['flight_request']);
+    final dataFlightRequest = _paymentAsMap(data['flight_request']);
+    final sources = [
+      request,
+      data,
+      reservation,
+      dataReservation,
+      flightRequest,
+      dataFlightRequest,
+    ];
+    List<dynamic> raw = const [];
+    for (final source in sources) {
+      for (final key in const [
+        'legs',
+        'itinerary_segments',
+        'flight_segments',
+        'segments',
+      ]) {
+        if (source[key] is List && (source[key] as List).isNotEmpty) {
+          raw = source[key] as List;
+          break;
+        }
+      }
+      if (raw.isNotEmpty) break;
+    }
+    final segments = <_PaymentItinerarySegment>[];
+    final root = sources.firstWhere(
+      (source) =>
+          source.containsKey('origin') ||
+          source.containsKey('origin_icao') ||
+          source.containsKey('origin_airport_icao') ||
+          source.containsKey('departure_datetime'),
+      orElse: () => request,
     );
+    List<dynamic> requirements = const [];
+    for (final source in sources) {
+      if (source['requirements'] is List &&
+          (source['requirements'] as List).isNotEmpty) {
+        requirements = source['requirements'] as List;
+        break;
+      }
+    }
+    final records = raw.isNotEmpty ? raw : [root, ...requirements];
+    for (final item in records) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final type =
+          _paymentFirst(
+            [map],
+            const [
+              'segment_type',
+              'leg_type',
+              'flight_purpose',
+              'purpose',
+              'movement_type',
+            ],
+          ).toLowerCase();
+      if (map['is_repositioning'] == true ||
+          map['is_positioning'] == true ||
+          map['is_ferry'] == true ||
+          type.contains('reposition') ||
+          type.contains('positioning') ||
+          type.contains('ferry') ||
+          type.contains('reposicion')) {
+        continue;
+      }
+      final segment = _PaymentItinerarySegment.fromMap(map);
+      if ((segment.originCode.isNotEmpty ||
+              segment.destinationCode.isNotEmpty ||
+              segment.originCity.isNotEmpty ||
+              segment.destinationCity.isNotEmpty) &&
+          !segments.any((value) => value.identity == segment.identity)) {
+        segments.add(segment);
+      }
+    }
+    final tripType = _paymentFirst(sources, const [
+      'trip_type',
+      'tripType',
+      'journey_type',
+    ]).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final mode = switch (tripType) {
+      'roundtrip' || 'round' || 'return' => 'round_trip',
+      'multileg' || 'multicity' || 'multiway' => 'multi_leg',
+      'oneway' || 'single' || 'singleleg' => 'one_way',
+      _ =>
+        segments.length > 2
+            ? 'multi_leg'
+            : segments.length == 2 &&
+                segments.first.originCode == segments.last.destinationCode &&
+                segments.first.destinationCode == segments.last.originCode
+            ? 'round_trip'
+            : segments.length > 1
+            ? 'multi_leg'
+            : 'one_way',
+    };
+    if (mode == 'round_trip' && segments.length == 1) {
+      final returnDateTime = _paymentFirst(sources, const [
+        'return_datetime',
+        'return_departure_datetime',
+        'return_at',
+      ]);
+      final returnDate = _paymentFirst(sources, const ['return_date']);
+      final returnTime = _paymentFirst(sources, const ['return_time']);
+      final parts = _paymentSplitDateTime(
+        returnDateTime.isNotEmpty ? returnDateTime : returnDate,
+      );
+      final returnDateParts = _paymentSplitDateTime(returnDate);
+      final date = returnDateTime.isNotEmpty ? parts.$1 : returnDateParts.$1;
+      final time =
+          returnDateTime.isNotEmpty
+              ? (parts.$2.isNotEmpty ? parts.$2 : returnTime)
+              : returnTime.isNotEmpty
+              ? returnTime
+              : returnDateParts.$2;
+      if (date.isNotEmpty || time.isNotEmpty) {
+        final outbound = segments.single;
+        segments.add(
+          outbound.reversed(
+            date: date,
+            time: time,
+            aircraft: _paymentFirst(sources, const [
+              'return_aircraft_name',
+              'return_aircraft_model',
+            ]),
+          ),
+        );
+      }
+    }
+    final aircraft = _paymentFirst(sources, const [
+      'aircraft_name',
+      'aircraft_model',
+      'assigned_aircraft_model',
+      'aircraft_type',
+    ]);
+    return _PaymentItinerary(List.unmodifiable(segments), mode, aircraft);
   }
+}
+
+Map<String, dynamic> _paymentAsMap(dynamic value) =>
+    value is Map ? Map<String, dynamic>.from(value) : const {};
+
+String _paymentFirst(List<Map<String, dynamic>> sources, List<String> keys) {
+  for (final source in sources) {
+    for (final key in keys) {
+      final value = source[key];
+      if (value is Map) {
+        for (final nestedKey in const [
+          'name',
+          'city',
+          'model',
+          'icao_code',
+          'icao',
+          'code',
+        ]) {
+          final nested = value[nestedKey]?.toString().trim() ?? '';
+          if (nested.isNotEmpty && nested.toLowerCase() != 'null') {
+            return nested;
+          }
+        }
+      } else {
+        final text = value?.toString().trim() ?? '';
+        if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+      }
+    }
+  }
+  return '';
+}
+
+(String, String) _paymentSplitDateTime(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return ('', '');
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(value);
+  var date = value.split(RegExp(r'[T ]')).first;
+  if (match != null) {
+    const months = [
+      'ene',
+      'feb',
+      'mar',
+      'abr',
+      'may',
+      'jun',
+      'jul',
+      'ago',
+      'sep',
+      'oct',
+      'nov',
+      'dic',
+    ];
+    final month = int.tryParse(match.group(2)!);
+    final day = int.tryParse(match.group(3)!);
+    final year = match.group(1)!;
+    if (month != null && month >= 1 && month <= 12 && day != null) {
+      date = '$day ${months[month - 1]} $year';
+    }
+  }
+  final time =
+      RegExp(r'(?:T|\s)(\d{1,2}:\d{2})').firstMatch(value)?.group(1) ?? '';
+  return (date, time);
 }
 
 class _StripeSecurityCard extends StatelessWidget {
-  const _StripeSecurityCard({
-    required this.status,
-    required this.confirmed,
-    required this.busy,
-  });
+  const _StripeSecurityCard({required this.confirmed, required this.busy});
 
-  final String status;
   final bool confirmed;
   final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final refunded = status.trim().toLowerCase() == 'pago reembolsado';
     final statusColor =
-        confirmed
-            ? const Color(0xFF30D158)
-            : refunded
-            ? Colors.white54
-            : const Color(0xFFD7B05C);
+        confirmed ? const Color(0xFF69D6A0) : const Color(0xFFC9AA65);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xFF101C2D),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(
-          color: statusColor.withValues(alpha: .18),
-        ),
+        color: const Color(0xFF131F2F),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: statusColor.withValues(alpha: .18)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: statusColor.withValues(alpha: .1),
@@ -638,7 +975,7 @@ class _StripeSecurityCard extends StatelessWidget {
             child:
                 busy
                     ? const Padding(
-                      padding: EdgeInsets.all(14),
+                      padding: EdgeInsets.all(10),
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
                         color: Color(0xFF30D158),
@@ -649,7 +986,7 @@ class _StripeSecurityCard extends StatelessWidget {
                           ? Icons.check_circle_rounded
                           : Icons.shield_outlined,
                       color: statusColor,
-                      size: 25,
+                      size: 20,
                     ),
           ),
           const SizedBox(width: 13),
@@ -658,33 +995,17 @@ class _StripeSecurityCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Pago seguro con Stripe',
+                  'Tu pago está protegido',
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: 16,
+                    fontSize: 13,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  'Nunca almacenamos tu tarjeta.\n'
-                  'El cobro se realiza directamente por Stripe.',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .62),
-                    fontSize: 12,
-                    height: 1.35,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                Text(
-                  status,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: statusColor,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
+                const SizedBox(height: 3),
+                const Text(
+                  'El procesamiento se realiza de forma segura mediante Stripe.',
+                  style: TextStyle(color: Color(0xFF98A6B8), fontSize: 11),
                 ),
               ],
             ),
@@ -893,100 +1214,6 @@ class _EditEmailSheetState extends State<_EditEmailSheet> {
   }
 }
 
-class _StripeMethodRow extends StatelessWidget {
-  const _StripeMethodRow();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 66,
-      padding: const EdgeInsets.symmetric(horizontal: 17),
-      decoration: BoxDecoration(
-        color: const Color(0xFF101C2D),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.credit_card_rounded, color: Color(0xFFD8B15D), size: 22),
-          SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Stripe Checkout',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Icon(Icons.check_circle_rounded, color: Color(0xFF30D158), size: 18),
-          SizedBox(width: 6),
-          Text(
-            'Recomendado',
-            style: TextStyle(
-              color: Color(0xFF30D158),
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PaymentBenefits extends StatelessWidget {
-  const _PaymentBenefits();
-
-  @override
-  Widget build(BuildContext context) {
-    const benefits = [
-      'Pago cifrado',
-      'PCI DSS',
-      'Validación bancaria',
-      'Regreso automático',
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: const Color(0xFF101C2D),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: .08)),
-      ),
-      child: Wrap(
-        spacing: 14,
-        runSpacing: 10,
-        children:
-            benefits
-                .map(
-                  (benefit) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.check_rounded,
-                        color: Color(0xFF30D158),
-                        size: 15,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        benefit,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: .7),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-                .toList(),
-      ),
-    );
-  }
-}
-
 class _PaymentInlineMessage extends StatelessWidget {
   const _PaymentInlineMessage({required this.message, required this.color});
 
@@ -1018,14 +1245,12 @@ class _PaymentInlineMessage extends StatelessWidget {
 
 class _PremiumPaymentFooter extends StatelessWidget {
   const _PremiumPaymentFooter({
-    required this.amount,
     required this.ctaLabel,
     required this.enabled,
     required this.loading,
     required this.onPressed,
   });
 
-  final String amount;
   final String ctaLabel;
   final bool enabled;
   final bool loading;
@@ -1046,31 +1271,70 @@ class _PremiumPaymentFooter extends StatelessWidget {
                 top: BorderSide(color: Colors.white.withValues(alpha: .08)),
               ),
             ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 112,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            child: Semantics(
+              button: true,
+              enabled: enabled && !loading,
+              label: ctaLabel,
+              child: GestureDetector(
+                onTap: enabled && !loading ? onPressed : null,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  height: 56,
+                  decoration: BoxDecoration(
+                    gradient:
+                        enabled
+                            ? const LinearGradient(
+                              colors: [Color(0xFFF0D184), Color(0xFFD8AA45)],
+                            )
+                            : null,
+                    color: enabled ? null : const Color(0xFF273242),
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow:
+                        enabled
+                            ? [
+                              BoxShadow(
+                                color: const Color(
+                                  0xFFD8B15D,
+                                ).withValues(alpha: .16),
+                                blurRadius: 20,
+                                offset: const Offset(0, 8),
+                              ),
+                            ]
+                            : null,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        'TOTAL',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: .48),
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
+                      if (loading)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF07111D),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.lock_rounded,
+                          color:
+                              enabled
+                                  ? const Color(0xFF07111D)
+                                  : Colors.white38,
+                          size: 19,
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
+                      const SizedBox(width: 8),
+                      Flexible(
                         child: Text(
-                          amount,
-                          style: const TextStyle(
-                            color: Color(0xFFD8B15D),
-                            fontSize: 18,
+                          ctaLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color:
+                                enabled
+                                    ? const Color(0xFF07111D)
+                                    : Colors.white38,
+                            fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
@@ -1078,81 +1342,7 @@ class _PremiumPaymentFooter extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: enabled && !loading ? onPressed : null,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      height: 56,
-                      decoration: BoxDecoration(
-                        gradient:
-                            enabled
-                                ? const LinearGradient(
-                                  colors: [
-                                    Color(0xFFF0D184),
-                                    Color(0xFFD8AA45),
-                                  ],
-                                )
-                                : null,
-                        color: enabled ? null : const Color(0xFF273242),
-                        borderRadius: BorderRadius.circular(18),
-                        boxShadow:
-                            enabled
-                                ? [
-                                  BoxShadow(
-                                    color: const Color(
-                                      0xFFD8B15D,
-                                    ).withValues(alpha: .16),
-                                    blurRadius: 20,
-                                    offset: const Offset(0, 8),
-                                  ),
-                                ]
-                                : null,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (loading)
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Color(0xFF07111D),
-                              ),
-                            )
-                          else
-                            Icon(
-                              Icons.lock_rounded,
-                              color:
-                                  enabled
-                                      ? const Color(0xFF07111D)
-                                      : Colors.white38,
-                              size: 19,
-                            ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              ctaLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color:
-                                    enabled
-                                        ? const Color(0xFF07111D)
-                                        : Colors.white38,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
